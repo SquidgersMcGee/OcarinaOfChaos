@@ -148,7 +148,7 @@ static void earning(void) {
 }
 
 static void kept(void) {
-    static char text[4096], more[4096];
+    static char text[4096], more[4096 + 256];
     int fresh[4];
     memset(&list, 0, sizeof list);
     CHECK(ach_parse(&list, FORM, NULL) == 2);
