@@ -598,8 +598,10 @@ int main(void) {
         menu = (ROOT / "host/oot_menu.c").read_text(encoding="utf-8")
         auto = menu[menu.index("static void autoload_menu("):]
         auto = auto[:auto.index("\n}\n")]
-        self.assertIn('if (hos_oot_autoload_menu(vt, l.index)) hos_hid_tap("0:A/120");', auto)
-        self.assertEqual(menu.count("hos_oot_autoload_wants()) autoload_menu(screen, vt_now);"), 1)   # (the Windows half)
+        self.assertIn("const int act = hos_oot_autoload_menu(vt, l.index);", auto)
+        self.assertIn('if (act == 1) hos_hid_tap("0:A/120");', auto)
+        self.assertEqual(auto.count("hos_hid_tap("), 1)
+        self.assertEqual(menu.count("hos_oot_autoload_wants()) autoload_menu(c, screen, vt_now);"), 1)   # (the Windows half)
         self.assertEqual(menu.count("} else if (hos_oot_autoload_wants()) {"), 1)                     # (the other half)
         files = (ROOT / "host/save_files.c").read_text(encoding="utf-8")
         newest = files[files.index("static int64_t folder_saved("):files.index("/* ---- a file's card")]

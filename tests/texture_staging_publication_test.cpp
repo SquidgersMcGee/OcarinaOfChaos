@@ -48,6 +48,12 @@ VkResult vmaFlushAllocation(VmaAllocator, VmaAllocation a, uint64_t offset, uint
     std::copy(a->cpu.begin() + lo, a->cpu.begin() + hi, a->gpu.begin() + lo); flushes++; return VK_SUCCESS;
 }
 void logf(const char*, ...) {}
+enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };
+void logf_at(LogLevel, const char*, ...) {}
+struct AstcChunk {   // (the texels a command buffer decodes, counted: no dispatch here)
+    explicit AstcChunk(VkCommandBuffer) {}
+    ~AstcChunk() {}
+};
 void consume(VkCommandBuffer) {
     for (auto& a : allocations) {
         if (!a->alive) continue;
@@ -129,6 +135,16 @@ int run(int argc, char** argv) {
         require(bc1_retypes == 1 && !tex.bc1, "made BC3 once");
         require(guest_reads == 3 && flushes == 1 && arenas.size() == 1 && arenas.front().used == tex.L.layer_size * 2,
                 "the dirty layer read for the look, then both layers staged once, whole");
+    } else if (test == "stride") {
+        // (a layer that ends at no 256-byte offset: the next one staged at one, and what the storage does not hold is zero,
+        // over what the arena held)
+        cpu(4096, 0xa7); completed_value = rec_value++;
+        tex.L.layer_size = 1552;
+        require(upload_astc_gpu(tex, 1552 + 100, nullptr), "layers a stride apart published");
+        const Arena& a = arenas.front();
+        const auto all_of = [&](uint64_t from, uint64_t to, uint8_t v) { return std::all_of(a.mapped + from, a.mapped + to, [=](uint8_t b) { return b == v; }); };
+        require(arenas.size() == 1 && a.used == 1792 + 1552, "the second layer starts at an offset a storage buffer binds at");
+        require(all_of(0, 1552, 0x5b) && all_of(1792, 1892, 0x5b) && all_of(1892, 1792 + 1552, 0), "each layer whole, the missing bytes zero");
     } else if (test == "atom") {
         auto a = staging(17,16), b = staging(19,16);
         require(a.offset % 1024 == 0 && b.offset % 1024 == 0 && b.offset >= a.offset + 1024, "distinct noncoherent atoms");

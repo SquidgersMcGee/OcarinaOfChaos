@@ -15,8 +15,12 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <algorithm>
+#include "../gpu/vk/msync_pass.h"
+#include "../gpu/vk/wb_excl_clip.h"
+#include "../gpu/vk/wb_lazy_state.h"
 
 struct FakeBuf {
     const char* name;
@@ -55,7 +59,10 @@ struct GprofSpan {
     GprofSpan(VkCommandBuffer, const char*) {}
 };
 void full_barrier(VkCommandBuffer, const char* = "") {}
+void transfer_barrier(VkCommandBuffer) {}
+uint8_t* guest_zero = nullptr;   // (the game's memory at address 0: set in setup)
 struct Host {   // (GPU addresses below 1 TB are guest addresses)
+    uint8_t* guest_base() const { return guest_zero; }
     bool gpu_ptr(uint64_t, uint64_t* avail) const { return *avail = ~0ull, true; }
     uint64_t gpu_guest(uint64_t g) const { return g; }
 } const host_object;
@@ -83,6 +90,41 @@ void mirror_sync(Pool& p) {   // (model: no CPU page is dirty here)
     p.synced_epoch = mirror_epoch;
     p.sync_seg = texture_segment();
 }
+// (vk_memory.cpp's own around the refresh and the binding: the lazy write-back, the late pages and events, the write-back's
+// shadow, the capture's left-out memory and the mirrors in pieces, each as it is when off)
+uint64_t mem_rec_value = 1;
+uint64_t vk_timeline_completed() { return 0; }
+bool trace_range(uint64_t) { return false; }
+void lazy_settle(uint64_t, uint64_t, wb_lazy::Why) {}
+bool msync_pass_on() { return false; }
+bool late_events_on() { return false; }
+std::mutex event_pages_mu;
+std::unordered_set<uint32_t> event_pages;
+std::atomic<int> event_pages_n{0};
+#include "rb_latepage.inc"
+std::mutex late_gpu_mu;
+std::vector<LateGpuPage> late_gpu_pages;
+bool late_gpu_from_mirror() { return false; }
+std::atomic<bool> part_rb_write{false};
+void wb_pages_note(uint64_t, uint64_t, uint64_t) {}
+void memory_gpu_writes_note(uint64_t, uint64_t) {}
+void shadow_forget(Pool&, uint64_t, uint64_t) {}
+bool cap_only_gpu() { return false; }
+bool cap_excl_hit(uint64_t, uint64_t) { return false; }
+uint64_t cap_excl_kept(uint64_t, uint64_t, std::vector<std::pair<uint64_t, uint64_t>>&) { return 0; }
+thread_local bool tl_from_compute = false, tl_event_write = false;
+struct PieceWanted {
+    uint64_t lo, off, size;
+};
+std::vector<PieceWanted> piece_wanted;
+std::unordered_map<uint64_t, std::pair<int64_t, int>> direct_by_pool;
+std::unordered_map<uint64_t, uint64_t> direct_bytes_by_pool;
+std::atomic<int64_t> st_piece_direct{0};
+bool pieces_resident(const Pool*, uint64_t, uint64_t) { return true; }
+bool pieces_direct(const Pool*, uint64_t, uint64_t) { return false; }
+void pieces_touch(Pool*, uint64_t, uint64_t) {}
+bool mirror_pieces_make(Pool&, uint64_t, uint64_t, bool) { return false; }
+void clip_resident(const Pool&, std::vector<VkBufferCopy>&) {}
 #include "rb_refresh.inc"
 
 /// gpu_buffer_bind: the pool's mirror when it has one (model of its front), then its actual last lines
@@ -93,6 +135,9 @@ BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written) {
     Pool* p = &(--it)->second;
     if (gpu + size > p->hi) return {};
     const uint64_t off = gpu - p->lo;
+    const bool par = par_active.load(std::memory_order_relaxed);
+    auto remember = [](BufferRef ref) { return ref; };
+    auto in_guest = [](BufferRef ref) { return ref; };
     if (!mirror_upload || p->mstate != Pool::MIRROR_ON) return {p->buffer, off, size, 0};
 #include "rb_bindtail.inc"
     return {p->mirror, off, size, 0};
@@ -103,15 +148,18 @@ uint64_t gpu_pool_end(uint64_t gpu) {
     return it == imported.begin() ? 0 : (--it)->second.hi;
 }
 
-thread_local VkCommandBuffer last_barrier_cmd = VK_NULL_HANDLE;
-thread_local VkCommandBuffer last_pass_end_cmd = VK_NULL_HANDLE;
 thread_local VkCommandBuffer up_cmd = VK_NULL_HANDLE;
 uint64_t rec_value = 0;
 thread_local bool up_used = false;
 thread_local uint64_t tl_seg = 0;
 uint32_t epoch = 0;
+VkCommandBuffer up_piece_last(VkCommandBuffer cmd) { return cmd; }   // (no upload cut into pieces here)
+void up_chain_drop(VkCommandBuffer) {}
+void memory_mirror_binds_flush() {}
 #include "rb_texture.inc"
 
+void memory_bind_from_compute(bool on) { tl_from_compute = on; }
+void gp_table_cover(uint64_t, int, uint64_t, uint64_t, const BufferRef&) {}   // (RX_VK_GP_TABLE: off)
 /// A storage descriptor bound as vk_draw.cpp binds it (its actual code: the bare entries' guess, then the binding)
 struct Desc {
     uint32_t count;
@@ -121,6 +169,8 @@ struct Desc {
 BufferRef bind_storage(const Desc& d, uint64_t addr, uint64_t size, uint64_t* base_out) {
     static const uint64_t bare_read = 64ull << 20;   // (the device's reach)
     const uint64_t salign = 16;                      // (minStorageBufferOffsetAlignment)
+    const int ns = 0, st = 0;   // (a vertex program's)
+    const struct { uint64_t key; } p{0};
     bool bare = false;
 #include "rb_draw.inc"
     (void)t0;
@@ -155,6 +205,7 @@ void run_gpu() {
     queue.clear();
 }
 void setup() {
+    guest_zero = G.mem.data() - LO;
     Pool p;
     p.lo = LO, p.hi = LO + SZ, p.buffer = &G, p.mirror = &M, p.mstate = Pool::MIRROR_ON;
     imported.emplace(LO, p);
@@ -175,12 +226,7 @@ struct Rec {
 std::vector<FakeCB*> cbs;
 Rec begin_recording(const char* name) {   // (vk_replay.cpp begin_recording: then texture_begin_recording)
     Rec r{new FakeCB{std::string(name) + ".cmd", {}}, new FakeCB{std::string(name) + ".up", {}}};
-    last_pass_end_cmd = r.cmd;
     texture_begin_recording(r.up, 1);
-    if (last_pass_end_cmd != VK_NULL_HANDLE) {
-        std::fputs("a new recording kept the previous pass-end command buffer\n", stderr);
-        std::exit(1);
-    }
     return r;
 }
 void submit(const Rec& r) {   // (submit_recording: the uploads, the refresh last of them, ahead of the work)
@@ -290,8 +336,20 @@ int main(int argc, char** argv) {
         if (stream != want) std::printf("FAIL serial: the copies differ from today's:\n%s", stream.c_str());
         fails += stream != want;
         expect("serial: the meter in guest memory", word(G, A), 12);
+    } else if (which == "unwritten") {
+        // a recording that writes no read-back page: none is refreshed in it, unless RX_VK_RB_REFRESH_WRITTEN=0
+        const bool every = getenv("RX_VK_RB_REFRESH_WRITTEN") && atoi(getenv("RX_VK_RB_REFRESH_WRITTEN")) == 0;
+        Rec r = begin_recording("other");
+        begin_submission();
+        add(r.cmd, LO + 0x8000, 1);
+        end_submission(r.cmd);
+        submit(r);
+        run_gpu();
+        const std::string want = std::string(every ? "other.up: G->M +0x2000 0x1000\n" : "") + "other.cmd: M->G +0x8000 0x10\n";
+        if (stream != want) std::printf("FAIL unwritten: the copies are not the expected ones:\n%s", stream.c_str());
+        fails += stream != want;
     } else {
-        std::fprintf(stderr, "usage: parallel | untracked | serial\n");
+        std::fprintf(stderr, "usage: parallel | untracked | serial | unwritten\n");
         return 2;
     }
     return fails ? 1 : 0;

@@ -68,6 +68,7 @@ static void hos_audio_source_load_async(void) {}
 static int hos_audio_source_ready(void) { return 0; }
 static int hos_audio_source_of(uint64_t data, uint32_t *crc) { (void)data, (void)crc; return -1; }
 static int hos_audio_source_trace(void) { return 0; }
+static int survivors_sound_classes_wanted(void) { return 0; }
 static const char *hos_audio_source_name(int cls) { (void)cls; return "?"; }""")
     actual.extend([queue, helper.block(source, "static void apply("), helper.block(source, "static void submit("),
                    helper.block(source, "static void commit(")])

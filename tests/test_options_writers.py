@@ -15,6 +15,9 @@ menu_init reads it (each line into the base):
   game's, as before;
 - a line no row writes, added outside: kept, as before;
 - RX_VK_OPTIONS_MERGE=0: the change made outside is lost, as before (what the merge prevents);
+- the lines that are no row's: the graphics card and the fullscreen screen by name, the output device, the layout preset's
+  base and the DLSS 5 Custom set, each written while there is one;
+- nothing is written while a benchmark trial's settings are in;
 - the file is written whole (nothing named .part is left beside it), and in place when another program holds it open
   without letting it be replaced (Windows), so that the save is not lost.
 The source: menu_init puts each line it reads into the base, save merges and writes whole before it falls back, and the
@@ -57,6 +60,7 @@ FIXTURE = r"""
 #include "file_whole.h"
 #include "merged_rows.h"   // ((Triforce, options_version 7) the lines save no longer writes, and the file's version)
 namespace merged_rows = mkwvk::merged_rows;
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -65,8 +69,10 @@ namespace merged_rows = mkwvk::merged_rows;
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <vector>
 enum { HOS_SW_N = 1, HOS_KEY_N = 2 };
 enum { HOS_KEY_OC_NOTE_L = 2, HOS_KEY_OC_NOTE_X = 2 };   /* ((Triforce) 11-24: the ocarina's note rows: past this stand-in's two) */
+enum { HOS_KEY_TOGGLE_HUD = 2 };
 enum { HOS_BIND_PAD, HOS_BIND_KEY };
 struct Row { const char* name; int* value; };
 int va = 0, vb = 0, vc = 0;
@@ -74,13 +80,20 @@ Row rows[] = {{"alpha", &va}, {"beta", &vb}, {"gamma", &vc}};
 const char* ini_key(const Row& r) { return r.name; }
 bool ini_row(const Row& r) { return r.value != nullptr; }
 const char* const bind_names[HOS_KEY_N] = {"a", "up"};
-int binds[2][HOS_KEY_N][2] = {};
+int binds[2][HOS_KEY_N][2] = {{{0, -1}, {0, -1}}, {}};
 struct Host { int (*binding)(int set, int i, int k); };
 const Host host_v{[](int set, int i, int k) { return binds[set][i][k]; }};
 const Host* host = &host_v;
 bool can_bind() { return true; }
 struct { unsigned w, h; } remembered_custom{};
-std::string mic_want;
+std::string mic_want, output_want, output_saved_name, gpu_want, dlss5_custom;
+std::atomic<bool> bench_rows_held{false};
+struct { int gpu_device = 0, fs_screen = 0; } opts;
+std::vector<std::string> gpu_device_names{"First Card", "Second\nCard "}, fs_screen_labels{"Left 1920x1080", "Right 2560x1440"};
+int layout_base = 0;
+int menu_layout_base() { return layout_base; }
+std::string dlss5_custom_text() { return dlss5_custom; }
+/* KEYS */
 std::string the_path;
 std::string ini_path() { return the_path; }
 void lang_store() {}
@@ -133,6 +146,12 @@ int main(int argc, char** argv) {
         else if (what == "remember") remembered_custom = {3437, 1440};
         else if (what == "clear") remembered_custom = {};
         else if (what == "save") save();
+        else if (what == "trial") bench_rows_held = value == "1";
+        else if (what == "gpu") opts.gpu_device = atoi(value.c_str());
+        else if (what == "screen") opts.fs_screen = atoi(value.c_str());
+        else if (what == "layout") layout_base = atoi(value.c_str());
+        else if (what == "dlss5") dlss5_custom = value;
+        else if (what == "output") output_want = key, output_saved_name = value;
         else if (what == "outside") outside(key, value);
         else if (what == "game") {
             if (key == "key_a") sscanf(value.c_str(), "%d,%d", &binds[HOS_BIND_KEY][0][0], &binds[HOS_BIND_KEY][0][1]);
@@ -178,10 +197,15 @@ def main():
           "vk_menu.cpp save: the file read, each line merged, written whole (in place only when that fails), the base renewed")
     check("`RX_VK_OPTIONS_MERGE=0`" in (ROOT / "docs" / "development.md").read_text(encoding="utf-8"),
           "docs/development.md's switches table has RX_VK_OPTIONS_MERGE")
+    kept = menu[menu.index("constexpr size_t kMicNameKept"):]
+    keys = "\n".join([kept[:kept.index("\n")]] + [block(menu, f) for f in (
+        "size_t text_char_start(const std::string& text, size_t at) {", "std::string mic_key(const char* name) {",
+        "std::string fs_key(const std::string& label) {")])
     cxx = (shutil.which("clang++") if os.name == "nt" else None) or a.cxx or "g++"
     with tempfile.TemporaryDirectory(prefix="triforce-options-") as tmp:
         src, exe = Path(tmp, "o.cpp"), Path(tmp, "o.exe")
-        src.write_text(FIXTURE.replace("/* MERGE */", merge).replace("/* SAVE */", save).replace("/* LOAD_LINE */", load_line),
+        src.write_text(FIXTURE.replace("/* MERGE */", merge).replace("/* SAVE */", save).replace("/* LOAD_LINE */", load_line)
+                       .replace("/* KEYS */", keys),
                        encoding="utf-8")
         subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-I" + str(VK), str(src), "-o", str(exe)], check=True, timeout=300)
 
@@ -204,6 +228,21 @@ def main():
         check(run("clear", start, ["load", "remember", "save", "clear", "save"]).get(key) == "", "existing Custom cleared")
         check(run("external", start, ["load", "outside:output_custom_size=800x600", "save", "save"]).get(key) == "800x600",
               "Custom added outside survives unrelated saves")
+        got = run("no-row", start, ["load", "save", "save"])
+        check(got.get("options_version") == "12" and got.get("layout_preset_base") == "0" and
+              not {"dlss5_custom", "audio_output_device_id", "audio_output_device_name", "gpu_device_name", "fullscreen_screen_name"} & set(got),
+              "the file's version and the layout's base alone where nothing else is chosen (%s)" % got)
+        names = ["load", "gpu:=2", "screen:=2", "layout:=1", "dlss5:=skin:5", "output:{id-1}=Head set", "save"]
+        got = run("names", start, names)
+        check((got.get("gpu_device_name"), got.get("fullscreen_screen_name"), got.get("layout_preset_base"), got.get("dlss5_custom"),
+               got.get("audio_output_device_id"), got.get("audio_output_device_name")) ==
+              ("Second Card", "Right 2560x1440", "1", "skin:5", "{id-1}", "Head set"), "the choices kept by name are written (%s)" % got)
+        check(run("gone", start, names + ["gpu:=3", "save"]).get("gpu_device_name") == "Second Card", "a card taken out keeps its name")
+        check("gpu_device_name" not in run("auto", start, names + ["gpu:=0", "save"]), "Auto writes no card's name")
+        got = run("trial", start, ["load", "trial:=1", "game:alpha=2", "save"])
+        check(got.get("alpha") == "1" and got.get("options_version") == "6", "a benchmark trial's settings are not written (%s)" % got)
+        check(run("after", start, ["load", "trial:=1", "save", "trial:=0", "game:alpha=2", "save"]).get("alpha") == "2",
+              "the first save after a trial is written")
         got = run("both", start, ["load", "outside:beta=7", "game:alpha=2", "save"])
         check(got.get("alpha") == "2" and got.get("beta") == "7",
               "a row changed outside and another in the game within a second: both survive (%s)" % got)

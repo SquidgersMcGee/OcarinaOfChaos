@@ -56,7 +56,7 @@ cp -a gpu/render/*.h "$T/gpu/render/"
 # tests/test_appimage_headers.py checks that this covers what host/ includes)
 for h in $(grep -rhoE 'gpu/vk/[A-Za-z0-9_]+[.]h' host | sort -u); do if [ -f "$h" ]; then cp -a "$h" "$T/gpu/vk/"; fi; done
 # ((Triforce) zstd's decoder here, with what host/ compiles: host/host_zstd.h includes its headers since the host's zstd
-# decoder for the game's files, and tests/test_appimage_source_headers.py checks the copy up to the next line)
+# decoder for the game's files, and tests/test_appimage_source_headers.py checks the copy)
 cp -a third_party/zstd "$T/third_party/"
 cp -a third_party/opus "$T/third_party/"
 cp -a third_party/kenney_input "$T/third_party/"

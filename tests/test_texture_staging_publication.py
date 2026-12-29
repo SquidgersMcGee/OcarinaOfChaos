@@ -39,7 +39,7 @@ def main():
     # The actual gather, publication and command-buffer request. Decoder shaders are outside this cache fixture.
     stop = astc.index("    const uint64_t align =", astc.index("    const uint64_t staged ="))
     astc = astc[:stop].replace("    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, astc_pipe);", "    consume(cmd);")
-    actual += "\n" + astc + "    (void)all; return true;\n}\n"
+    actual += "\n" + astc + "    (void)every; return true;\n}\n"
     cpu = block(tex, "bool upload_inner(Texture& tex, const Ranges* dirty) {")
     start = cpu.index("                    if (!some) continue;")
     start = cpu.index("\n", start) + 1
@@ -47,7 +47,10 @@ def main():
     start = cpu.index("\n", start) + 1
     end = cpu.index("                copies.push_back(c);", start) + len("                copies.push_back(c);")
     # The publication site must remain after conversion workers joined and before a copy is queued.
-    assert cpu.index("for (std::thread& t : pool) t.join();") < start < cpu.index("vkCmdCopyBufferToImage(upload_cmd(), buffer, tex.image", start)
+    join = block((a.source / "gpu/vk/cxx_escape.h").read_text(encoding="utf-8"), "template <class F> void fork_join(")
+    assert "if (t.joinable()) t.join();" in join[join.index("~Join() {"):join.index("} join{pool};")]
+    assert "std::thread" not in cpu
+    assert cpu.rindex("::mkwvk::cxx_escape::fork_join(") < start < cpu.index("vkCmdCopyBufferToImage(c, buffer, tex.image", start)
     actual += "\nvoid cpu_slice(Staging st, uint64_t out_bytes) {\n" + cpu[start:end] + "\n}\n"
     fixture = (ROOT / "tests/texture_staging_publication_test.cpp").read_text(encoding="utf-8").replace("/* ACTUAL */", actual)
     with tempfile.TemporaryDirectory(prefix="texture-staging-") as temp:
@@ -57,7 +60,7 @@ def main():
                         "-I" + str(a.headers), *(["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-fno-pie", "-no-pie"] if a.sanitize else []),
                         str(cpp), "-o", str(exe)], check=True)
         for cache in ["coherent", "noncoherent"]:
-            for case in ["cpu", "astc", "bc1", "bc1-alpha", "atom", "reuse", "multiple", "failure", "empty-range",
+            for case in ["cpu", "astc", "bc1", "bc1-alpha", "stride", "atom", "reuse", "multiple", "failure", "empty-range",
                          "small-fallback", "unmapped-fallback", "unmapped-both", "fallback-astc", "fallback-reuse"]:
                 subprocess.run([str(exe), case, cache], check=True, timeout=15)
 

@@ -24,8 +24,11 @@ def main():
     lookup=block(source,'Pool* pool_lookup(uint64_t guest, uint64_t size) {')
     chunking=source[source.index('uint64_t import_chunk() {'):source.index('Pool* pool_lookup(uint64_t guest, uint64_t size) {')]
     cache=block(source,'Pool* pool_of(uint64_t guest, uint64_t size) {')
+    guest_pool=block(source,'struct GuestPool {')   # (the pool table's entry and its lookups, which pool_lookup takes its pool by)
+    send=block(source,'void bg_send(uint64_t lo, uint64_t hi) {')
     prefetch=block(source,'void prefetch_chunks(uint64_t lo, uint64_t hi, uint64_t chunk) {')
     fixture='''#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -36,17 +39,24 @@ def main():
 #include <mutex>
 #include <vector>
 #define CHECK(x) do { if(!(x)){std::fprintf(stderr,"FAIL:%d %s\\n",__LINE__,#x);std::exit(1);} }while(0)
-struct Pool { uint64_t lo=0,hi=0,range_lo=0,range_hi=0,address=0; bool prefetched=false; };
-struct GuestPool { uint64_t lo,hi; };
+struct Pool { uint64_t lo=0,hi=0,range_lo=0,range_hi=0,address=0,bound_value=0,imported_value=0; bool prefetched=false,gpu_only=false,gpu_written=false,left_overlapping=false; };
+'''+guest_pool+''';
 std::vector<GuestPool> guest_pools;
 std::map<uint64_t,Pool> imported;
 Pool *last_pool=nullptr,*pool_cache[4096]{};
 uint64_t max_import_size=128ull<<20;
 int failures=0,imports=0,retires=0,bg_starts=0;
+uint64_t mem_rec_value=7;
 int64_t st_bg_waits=0,st_prefetch_used=0,st_prefetch_sent=0,st_prefetch_dropped=0;
+thread_local const char* tl_sync_why=nullptr;   // (Triforce: why a binding's import ran on its own thread, for the log line)
 struct { bool external_memory_host=true; } dev;
 std::mutex bg_mu;std::condition_variable bg_done_cv,bg_cv;std::vector<uint64_t> bg_inflight;std::atomic<int> bg_waiters{0};
 std::deque<std::pair<uint64_t,uint64_t>> bg_queue;
+std::vector<std::pair<uint64_t,uint64_t>> bg_held;
+std::vector<std::pair<uint64_t,uint64_t>> bg_ahead_ranges,ahead_noted;
+std::atomic<int64_t> st_imports_inline{0},st_import_ns{0};
+std::atomic<uint64_t> pools_overlap_gen{0};
+void import_ahead_note(uint64_t lo,uint64_t hi) { ahead_noted.push_back({lo,hi}); }
 void bg_start() { bg_starts++; } // Recording spy: no thread or GPU import is started.
 void logf(const char*,...){} void bg_drain(){}
 void guest_pages_set(uint64_t,uint64_t,uint64_t){}
@@ -56,13 +66,15 @@ thread_local bool import_cooling = false;
 thread_local int import_result = 0;
 bool import_on_hold(uint64_t, uint64_t) { import_cooling = false; return false; }
 void import_remember_failure(uint64_t, uint64_t) {}
+bool small_chunks_wanted() { return false; }   // ((Triforce, 11-22, MEM-16) the chunk's default: tests/test_import_chunk_default.py)
 '''+guard+'''
     p.lo=lo;p.hi=hi;imports++;return true;
 }
-'''+prefetch+'\n'+chunking+'\n'+lookup+'\n'+cache+'''
+'''+send+'\n'+prefetch+'\n'+chunking+'\n'+lookup+'\n'+cache+'''
 int check_prefetch(int mode) {
     const uint64_t base=0x1000000000ull,chunk=16ull<<20;
     guest_pools.push_back({base,base+8*chunk});
+    GuestPool::link(guest_pools);
     dev.external_memory_host=mode!=2;
     Pool seed;seed.lo=base+3*chunk;seed.hi=base+4*chunk;seed.prefetched=true;
     auto &ready=imported.emplace(seed.lo,seed).first->second;
@@ -84,10 +96,26 @@ int check_prefetch(int mode) {
     std::printf("PASS: prefetched first use, reuse, unprefetched lookup, neighbour queueing (mode %d)\\n",mode);
     return 0;
 }
+int check_overlapping() {
+    const uint64_t base=0x1000000000ull,chunk=16ull<<20;
+    guest_pools.push_back({base,base+(2ull<<30)});
+    GuestPool::link(guest_pools);
+    Pool big;big.lo=base+chunk;big.hi=big.lo+(1ull<<30);
+    auto &kept=imported.emplace(big.lo,big).first->second;
+    Pool apart;apart.lo=big.hi;apart.hi=big.hi+chunk;
+    auto &other=imported.emplace(apart.lo,apart).first->second;
+    auto p=pool_lookup(base+chunk-16,64);
+    CHECK(p && p!=&kept && p->lo==base && p->hi==base+2*chunk && imports==1 && retires==0);
+    CHECK(p->left_overlapping && kept.left_overlapping && !other.left_overlapping && pools_overlap_gen==1);
+    std::puts("PASS: an import that would pass 1 GB stays beside the one it overlaps, both flagged");
+    return 0;
+}
 int main(int argc,char **argv) {
+    if(argc>1 && std::atoi(argv[1])==3) return check_overlapping();
     if(argc>1) return check_prefetch(std::atoi(argv[1]));
     const uint64_t base=0x1000000000ull,extent=0x99200000ull;
     guest_pools.push_back({base,base+extent});
+    GuestPool::link(guest_pools);
     const auto chunk=uint64_t(std::atoi(std::getenv("RX_VK_IMPORT_CHUNK_MB")))<<20;
     if(!chunk) {
         CHECK(!pool_lookup(base+1234,64) && imports==0);
@@ -96,14 +124,20 @@ int main(int argc,char **argv) {
     } else {
         const uint64_t address=base+1234,expected=address/chunk*chunk;
         auto p=pool_lookup(address,64);CHECK(p && p->lo==expected && p->hi==expected+chunk && imports==1);
+        CHECK(p->imported_value==7 && p->bound_value==0 && st_imports_inline==1);
+        CHECK(ahead_noted.size()==1 && ahead_noted[0]==std::make_pair(expected,expected+chunk));
+        CHECK(!p->left_overlapping && pools_overlap_gen==0);
+        p->bound_value=5;mem_rec_value=9;
         CHECK(pool_lookup(address+100,64)==p && imports==1);
         p=pool_lookup(expected+4*chunk+123,64);CHECK(p && p->lo==expected+4*chunk && p->hi==expected+5*chunk && imports==2);
         p=pool_lookup(expected+chunk-16,64);CHECK(p && p->lo==expected && p->hi==expected+2*chunk && retires==1);
+        CHECK(p->bound_value==5 && p->imported_value==9);
         if(chunk==(16ull<<20)) {
             // a game pool across a chunk's end: its first binding imports both chunks (span_game_pools)
             const uint64_t far=base+0x40000000ull,far2=base+0x50000000ull;
             guest_pools.push_back({far+chunk-4096,far+chunk+4096});
             guest_pools.push_back({far2+chunk-4096,far2+chunk+4096});
+            GuestPool::link(guest_pools);   // (inside the first: by lo, linked as memory_sync leaves the table)
             p=pool_lookup(far+chunk-64,32);CHECK(p && p->lo==far && p->hi==far+2*chunk);
             CHECK(pool_lookup(far+chunk+64,32)==p);   // (the binding across the end: no import again)
             // a spanned import that fails (past the device's limit here) is made again without the span
@@ -119,6 +153,7 @@ int main(int argc,char **argv) {
     CHECK(!pool_lookup(base,0));
     CHECK(!pool_of(base,UINT64_MAX) && !pool_of(base,0) && imports==before);
     guest_pools.push_back({UINT64_MAX-1024,UINT64_MAX});
+    GuestPool::link(guest_pools);
     if(chunk) CHECK(!pool_lookup(UINT64_MAX-16,8) && imports==before);
     Pool rejected;CHECK(!import_pool(base,base,rejected) && !import_pool(base+1,base,rejected));
     CHECK(!import_pool(base,base+max_import_size+1,rejected));
@@ -129,8 +164,8 @@ int main(int argc,char **argv) {
     with tempfile.TemporaryDirectory(prefix='import-windows-',dir=work) as temp:
         directory=Path(temp).resolve();directory.relative_to(work.resolve());cpp=directory/'fixture.cpp';exe=directory/'fixture.exe';cpp.write_text(fixture,encoding='utf-8')
         subprocess.run([a.cxx,'-std=c++20','-O2','-D_CRT_SECURE_NO_WARNINGS',str(cpp),'-o',str(exe)],check=True)
-        for chunk in ('16','3','0'):
+        for chunk in ('16','4','3','0'):
             subprocess.run([str(exe)],env=dict(os.environ,RX_VK_IMPORT_CHUNK_MB=chunk,RX_VK_PREFETCH_CHUNKS='0'),check=True)
-        for mode in ('1','0','2'):
+        for mode in ('1','0','2','3'):
             subprocess.run([str(exe),mode],env=dict(os.environ,RX_VK_IMPORT_CHUNK_MB='16',RX_VK_PREFETCH_CHUNKS='0' if mode=='0' else '1'),check=True)
 if __name__=='__main__':main()

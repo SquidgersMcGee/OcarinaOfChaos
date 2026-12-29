@@ -13,7 +13,10 @@ store: the angle's load, the half angle, the angle and its half angle's sine, co
 camera's ratio with nx2/oot_wide.py's ratio site after its load), with patch_fov putting the hook in as the build does and
 host/oot_fov.c compiled as it is, over a guest memory of the game's camera manager. It checks:
 
-- 16:9 and wider pictures (and the row at 100%): the game's angle, bit for bit, and the hook reads nothing;
+- 16:9 and wider pictures (and the row at 100%): the game's angle, bit for bit, and the hook reads only which camera gives
+  the view of play;
+- Survivors' camera work (host/survivors_camera.c, host/survivors_scroll.c) is called once an update for the view of play's
+  camera, with that camera, its view and its projection, at every picture and row, and for no other camera;
 - 16:10, 4:3 and 5:4: the projection's horizontal extent is the 16:9 view's, its vertical one 16:9 / ratio times taller; the
   16:9 view's corners are drawn at the picture's sides, inside it top and bottom; what the game culls by (the projection's
   cached tangent and ratio, and its angle) is that same opened view; the shape the Lens of Truth's eye measures from the
@@ -122,6 +125,15 @@ static void f_85751760(Ctx *c) { s0_put(c, sinf(s0(c))); }   /* (sinf) */
 static void f_8574b240(Ctx *c) { s0_put(c, cosf(s0(c))); }   /* (cosf) */
 static void f_8575c7f0(Ctx *c) { s0_put(c, tanf(s0(c))); }   /* (tanf) */
 
+/* (host/survivors_camera.c's and host/survivors_scroll.c's: what each was given) */
+static uint64_t sv_hold, sv_fog_view, sv_fog, sv_block, sv_near, sv_scroll;
+static int sv_calls;
+void survivors_hold_game_view(Ctx *c, uint64_t controller) { (void)c; sv_calls++, sv_hold = controller; }
+void survivors_fog_trace(Ctx *c, uint64_t view, uint64_t projection) { (void)c; sv_calls++, sv_fog_view = view, sv_fog = projection; }
+void survivors_block_projection(Ctx *c, uint64_t projection) { (void)c; sv_calls++, sv_block = projection; }
+void survivors_room_near_apply(Ctx *c, uint64_t projection) { (void)c; sv_calls++, sv_near = projection; }
+void survivors_scroll_camera(Ctx *c, uint64_t controller) { (void)c; sv_calls++, sv_scroll = controller; }
+
 volatile float hos_wide_ratio;
 static int row_fov = 100;
 int rx_option(int id, int otherwise) { return id == HOS_OPT_FOV ? row_fov : otherwise; }
@@ -161,9 +173,16 @@ static Proj update(int k) {
     Ctx c;
     memset(&c, 0, sizeof c);
     c.x[19] = CAMERA(k);
-    hook_loads = 0;
+    hook_loads = sv_calls = 0;
+    sv_hold = sv_fog_view = sv_fog = sv_block = sv_near = sv_scroll = 0;
     f_804e48c0(&c);
     const uint64_t proj = CAMERA(k) + 0x600;
+    const uint64_t view = CAMERA(k) + 0x500;
+    if (k == 1)
+        CHECK(sv_calls == 5 && sv_hold == CAMERA(k) && sv_scroll == CAMERA(k) && sv_fog_view == view && sv_fog == proj &&
+              sv_block == proj && sv_near == proj, "Survivors' camera work: %d calls, not each its own camera, view and projection", sv_calls);
+    else
+        CHECK(!sv_calls, "Survivors' camera work is done for another camera (%d calls)", sv_calls);
     return (Proj){getf(proj + 160), getf(proj + 164), getf(proj + 168), getf(proj + 172), getf(proj + 176), hook_loads};
 }
 static int near_rel(double a, double b, double tol) { return fabs(a - b) <= tol * fabs(b); }
@@ -181,7 +200,7 @@ int main(void) {
             camera_made(1, angles[i], game);
             const Proj p = update(1);
             CHECK(bits(p.angle) == bits(angles[i]), "%g: the game's angle %g, drawn at %g", wider[w], angles[i], p.angle);
-            CHECK(p.loads == 0, "%g: at 100%% the hook reads nothing (%d loads)", wider[w], p.loads);
+            CHECK(p.loads == 8, "%g: at 100%% the hook reads more than which camera gives the view of play (%d loads)", wider[w], p.loads);
             CHECK(bits(p.ratio) == bits(wider[w] > 0.0f ? wider[w] : game), "%g: the picture's ratio", wider[w]);
             /* (the 16:9 view's corners: at the picture's top and bottom, inside it at the sides) */
             const float t = tanf(angles[i] * 0.5f);

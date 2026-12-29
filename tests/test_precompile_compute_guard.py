@@ -28,31 +28,39 @@ HEAD = r'''
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
-using VkResult=int; using VkPipeline=uintptr_t; using VkPipelineCache=uintptr_t;
+#include "pcache_play.h"
+using VkResult=int; using VkPipelineCreateFlags=uint32_t; using VkPipeline=uintptr_t; using VkPipelineCache=uintptr_t;
 constexpr VkResult VK_SUCCESS=0; constexpr uintptr_t VK_NULL_HANDLE=0;
+constexpr VkResult VK_ERROR_DEVICE_LOST=-4,VK_PIPELINE_COMPILE_REQUIRED=1000297000;
+constexpr VkPipelineCreateFlags VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT=0x100;
 constexpr int VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO=10;
 constexpr int VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO=11;
 constexpr int VK_SHADER_STAGE_COMPUTE_BIT=12;
 struct VkComputePipelineCreateInfo {
  int sType; struct {int sType=0,stage=0;uintptr_t module=0;const char*pName=nullptr;} stage;
- uintptr_t layout=0;
+ uintptr_t layout=0; VkPipelineCreateFlags flags=0;
 };
 struct {uintptr_t device=0x1234;}dev;
 VkPipelineCache pcache=0x5678;
 struct Program {struct Stage{uintptr_t module;};std::vector<Stage>stages{{0x2468}};unsigned workgroup[3]{32,1,1};uintptr_t layout=0x1357;VkPipeline compute_pipeline=0xbeef;};
-struct Pre {std::mutex mu;bool abandoned=false;};
-int mode=0,calls=0,destroys=0,logged=0; bool completed=false;
+struct PrepTimes {int adds=0;void add(int k,std::chrono::steady_clock::time_point){adds+=k==0;}};
+struct Pre {std::mutex mu;bool abandoned=false;PrepTimes times;};
+int mode=0,calls=0,destroys=0,logged=0,restarts=0; bool completed=false;
 void logf(const char*,...){++logged;}
+void driver_fault_restart(){++restarts;}
 #define CHECK(c) do {if(!(c)){std::fprintf(stderr,"CHECK failed line %d: %s\n",__LINE__,#c);std::exit(7);}}while(0)
 const VkComputePipelineCreateInfo* expected_ci=nullptr; VkPipeline* expected_out=nullptr;
-void pin_subgroup(decltype(VkComputePipelineCreateInfo::stage)&stage,unsigned x){CHECK(x==32);CHECK(stage.stage==12);}
+void pin_compute(decltype(VkComputePipelineCreateInfo::stage)&stage,const Program&p){CHECK(p.workgroup[0]==32);CHECK(stage.stage==12&&stage.module==p.stages[0].module);}
 VkResult vkCreateComputePipelines(uintptr_t device,VkPipelineCache cache,unsigned count,const VkComputePipelineCreateInfo*ci,const void*allocator,VkPipeline*out){
  CHECK(device==dev.device&&cache==pcache&&count==1&&allocator==nullptr&&out);
  CHECK(ci&&ci->sType==10&&ci->stage.sType==11&&ci->stage.stage==12&&ci->stage.module==0x2468&&ci->layout==0x1357);
@@ -78,7 +86,8 @@ def main():
         raise SystemExit("Windows structured exceptions required")
     source=(args.source/'gpu/vk/vk_draw.cpp').read_text(encoding='utf-8')
     # (the guard's own creation, once: guarded_compute asks it, and once more without the optimizer where the driver refuses it)
-    wrapper=block(source,'__declspec(noinline) VkResult guarded_compute_once(').replace('guarded_compute_once(','guarded_compute(',1)
+    note=block(source,'VkResult driver_answer(')+'\n'+block(source,'__declspec(noinline) int driver_fault_note(')+'\n'
+    wrapper=note+block(source,'__declspec(noinline) VkResult guarded_compute_once(').replace('guarded_compute_once(','guarded_compute(',1)
     precompile=block(source,'void precompile_run(')
     arm=block(precompile,'if (i < computes.size()) {')
     # ci/made identities are checked at the boundary as well as inside the API spy.
@@ -95,11 +104,11 @@ int main(int argc,char**argv){
  if(which==4){
   mode=1;VkComputePipelineCreateInfo ci{10};ci.stage={11,12,0x2468,"main"};ci.layout=0x1357;VkPipeline out=0;
   expected_ci=&ci;expected_out=&out;
-  CHECK(guarded_compute(pcache,&ci,&out)==-77);CHECK(calls==1&&out==0&&logged==1);return 0;
+  CHECK(guarded_compute(pcache,&ci,&out)==-77);CHECK(calls==1&&out==0&&logged==2&&restarts==1);return 0;
  }
  mode=which==1?1:which==2?2:0;pre.abandoned=which==3;
  std::thread worker([&]{actual_arm(program,&pre);});worker.join();
- CHECK(completed&&calls==1);
+ CHECK(completed&&calls==1&&pre.times.adds==1&&restarts==(which==1));
  if(which==0)CHECK(program.compute_pipeline==0xcafe&&destroys==0);
  if(which==1||which==2)CHECK(program.compute_pipeline==0&&destroys==0);
  if(which==3)CHECK(program.compute_pipeline==0xbeef&&destroys==1);
@@ -108,7 +117,10 @@ int main(int argc,char**argv){
 '''
     with tempfile.TemporaryDirectory(prefix='precompile-seh-') as tmp:
         path=Path(tmp); unit=path/'fixture.cpp';exe=path/'fixture.exe';unit.write_text(cpp,encoding='utf-8')
-        cmd=[args.cxx,'--target=x86_64-pc-windows-msvc','-std=c++20',str(unit),'-o',str(exe),'-fuse-ld=lld']
+        machine=subprocess.run([args.cxx,'-dumpmachine'],check=True,capture_output=True,text=True).stdout
+        gnu='mingw' in machine or 'windows-gnu' in machine
+        target=['--target=x86_64-w64-mingw32','-static'] if gnu else ['--target=x86_64-pc-windows-msvc']
+        cmd=[args.cxx,*target,'-fms-extensions','-std=c++20','-I'+str(args.source/'gpu/vk'),str(unit),'-o',str(exe),'-fuse-ld=lld']
         if args.linker:cmd+=['-B'+str(args.linker.parent)]
         subprocess.run(cmd,check=True,timeout=60)
         for case in [0,1,2,3,4]:

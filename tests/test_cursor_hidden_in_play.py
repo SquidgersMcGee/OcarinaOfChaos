@@ -77,6 +77,9 @@ int menu_open, game_menu_open;
 static int focus = 1;
 HWND GetForegroundWindow(void) { return focus ? hwnd : NULL; }
 volatile LONG mouse_captured;
+static volatile LONG editor_mouse;
+static int topdown;
+int hos_survivors_topdown(void) { return topdown; }
 /* (the capture and the Insert menu's click: what they ask of Windows and of the pointer does nothing here) */
 volatile LONG mouse_dx, mouse_dy;
 int esc_had_capture, pointer_tracking, cursor_hidden, pointer, game_pointer;
@@ -171,6 +174,15 @@ int main(void) {
     now_ns += 2000000000LL; CHECK(!shown());         /* and past it, hidden */
     gm_mouse_used(); mouse_capture(hwnd, 1); pad(); mouse_capture(hwnd, 0);
     CHECK(!shown());                                 /* a pad used while captured: hidden when let go */
+    gm_mouse_used(); pad(); offs = 0; timer(hwnd); CHECK(offs == 1);
+    editor_mouse = 1; timer(hwnd); CHECK(offs == 1);   /* the level editor open: never turned off */
+    editor_mouse = 0; timer(hwnd); CHECK(offs == 2);
+    mouse_capture(hwnd, 1); CHECK(cursor_hidden);
+    topdown = 1; offs = 0; timer(hwnd); CHECK(!cursor_hidden && !offs);   /* the arena from above: shown while captured */
+    menu_open = 1; timer(hwnd); CHECK(cursor_hidden); menu_open = 0;
+    timer(hwnd); CHECK(!cursor_hidden);
+    topdown = 0; timer(hwnd); CHECK(cursor_hidden);
+    mouse_capture(hwnd, 0); CHECK(!cursor_hidden);
     CHECK(!gm_move_counts(1, 5, 5, 5, 5, 4) && gm_move_counts(1, 5, 6, 5, 5, 4));
     CHECK(!gm_move_counts(0, 9, 1, 5, 5, 4) && gm_move_counts(0, 10, 5, 5, 5, 4) && gm_move_counts(0, 5, 0, 5, 5, 4));
     printf("PASS\n");
@@ -203,7 +215,7 @@ class CursorHiddenInPlayTests(unittest.TestCase):
     def test_set_cursor_hides_it_outside_the_game_menus(self):
         body = case("WM_SETCURSOR")
         self.assertIn("gm_idle_tick(w);\n        if ((mouse_captured", body)   # (the idle delay asked first, as the timer does)
-        self.assertIn("(mouse_captured || (!menu_open && !gm_cursor_shown()))", body)
+        self.assertIn("(mouse_captured || editor_mouse == 2 || (!menu_open && !editor_mouse && !gm_cursor_shown()))", body)
         self.assertNotIn("game_menu_open", body)
 
     def test_focus_events_feed_the_idle_rule(self):
@@ -219,7 +231,7 @@ class CursorHiddenInPlayTests(unittest.TestCase):
         body = case("WM_TIMER")
         line = next(l for l in body.splitlines() if "gm_cursor_off(w);" in l)
         self.assertNotIn("game_menu_open", line)
-        self.assertIn("!menu_open && !gm_cursor_shown()", line)
+        self.assertIn("!menu_open && !editor_mouse && !arena_cursor && !gm_cursor_shown()", line)
         self.assertIn("GetForegroundWindow() == w", line)
 
     def test_a_game_menu_hides_it_at_the_screen_point(self):

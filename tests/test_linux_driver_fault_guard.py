@@ -19,28 +19,38 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 RUN_ALL_SKIP = {"windows": "POSIX signals: the Linux guard"}
 
 ROOT = Path(__file__).resolve().parents[1]
-START = "return (VkResult)-77;   // (a fault in the driver, told apart from what it returns)\n    }\n}\n#else\n"
-END = "\n#endif\nVkPipeline build_graphics"
+START = "static thread_local sigjmp_buf fault_jmp;\n"
+END = "\n#endif\n} // namespace\n"
+ANSWER = "VkResult driver_answer(VkResult r, VkPipelineCreateFlags flags, VkPipeline* pl) {\n"
 
 HEAD = r"""
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <setjmp.h>
 #include <signal.h>
+#include "pcache_play.h"
 using VkResult = int;
 using VkPipeline = uintptr_t;
 using VkPipelineCache = uintptr_t;
+using VkShaderModule = uintptr_t;
+using VkPipelineCreateFlags = uint32_t;
 constexpr VkResult VK_SUCCESS = 0;
 constexpr VkResult VK_ERROR_UNKNOWN = -13;
+constexpr VkResult VK_ERROR_DEVICE_LOST = -4;
+constexpr VkResult VK_PIPELINE_COMPILE_REQUIRED = 1000297000;
+constexpr VkPipelineCreateFlags VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT = 0x100;
 constexpr uintptr_t VK_NULL_HANDLE = 0;
-struct VkComputePipelineCreateInfo { int sType = 0; };
-struct VkGraphicsPipelineCreateInfo { int sType = 0; };
+struct VkComputePipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
+struct VkGraphicsPipelineCreateInfo { VkPipelineCreateFlags flags = 0; };
+struct VkShaderModuleCreateInfo { int sType = 0; };
 struct { uintptr_t device = 0x1234; } dev;
-static int mode;        /* (0: compile, 1 and 2: the driver faults) */
+static int mode;        /* (0: compile, 1 to 3: the driver faults, 4: it answers -1) */
 static int calls;
 static constexpr VkResult DRIVER_FAULT = -77;
+static thread_local bool driver_fault_hit;
 static int logged;
 void logf(const char *, ...) { ++logged; }
 static void fault_now() { *(volatile int *)0x40 = 1; }
@@ -49,6 +59,7 @@ VkResult vkCreateComputePipelines(uintptr_t device, VkPipelineCache cache, unsig
     if (device != dev.device || cache != 0 || count != 1 || !ci || allocator || !out) return -1;
     ++calls;
     if (mode == 1) fault_now();
+    if (mode == 4) return -1;
     *out = 0xcafe;
     return VK_SUCCESS;
 }
@@ -60,6 +71,13 @@ VkResult vkCreateGraphicsPipelines(uintptr_t device, VkPipelineCache cache, unsi
     *out = 0xbeef;
     return VK_SUCCESS;
 }
+VkResult vkCreateShaderModule(uintptr_t device, const VkShaderModuleCreateInfo *ci, const void *allocator, VkShaderModule *out) {
+    if (device != dev.device || !ci || allocator || !out) return -1;
+    ++calls;
+    *out = 0xd00d;   /* (half written before the fault) */
+    if (mode == 3) fault_now();
+    return VK_SUCCESS;
+}
 """
 
 MAIN = r"""
@@ -68,21 +86,35 @@ int main(int argc, char **argv) {
     if (!std::strcmp(what, "fault-outside")) { fault_now(); std::printf("fail: the fault returned\n"); return 8; }
     VkComputePipelineCreateInfo ci;
     VkGraphicsPipelineCreateInfo gci;
+    VkShaderModuleCreateInfo mci;
     VkPipeline pl = 0, gpl = 0;
+    VkShaderModule module = 0;
     if (!std::strcmp(what, "ok")) {
-        if (guarded_compute(0, &ci, &pl) != VK_SUCCESS || pl != 0xcafe) { std::printf("fail: compute\n"); return 3; }
+        if (guarded_compute_once(0, &ci, &pl) != VK_SUCCESS || pl != 0xcafe) { std::printf("fail: compute\n"); return 3; }
         if (guarded_graphics(0, &gci, &gpl) != VK_SUCCESS || gpl != 0xbeef) { std::printf("fail: graphics\n"); return 4; }
-        std::printf("ok: both compiled\n");
+        if (guarded_module_once(&mci, &module) != VK_SUCCESS || module != 0xd00d) { std::printf("fail: module\n"); return 10; }
+        mode = 4;   /* (an error is the creation's answer, but to an ask of the caches alone it is "compile required") */
+        if (guarded_compute_once(0, &ci, &pl) != -1) { std::printf("fail: the driver's error was changed\n"); return 11; }
+        ci.flags = VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+        if (guarded_compute_once(0, &ci, &pl) != VK_PIPELINE_COMPILE_REQUIRED || pl != VK_NULL_HANDLE) {
+            std::printf("fail: an ask of the caches alone\n");
+            return 12;
+        }
+        std::printf("ok: all compiled\n");
         return 0;
     }
     if (!std::strcmp(what, "fault")) {
         mode = 1;
-        if (guarded_compute(0, &ci, &pl) != DRIVER_FAULT) { std::printf("fail: the fault was not reported\n"); return 5; }
+        if (guarded_compute_once(0, &ci, &pl) != DRIVER_FAULT) { std::printf("fail: the fault was not reported\n"); return 5; }
         if (pl != VK_NULL_HANDLE) { std::printf("fail: a pipeline was published\n"); return 6; }
     } else if (!std::strcmp(what, "fault-graphics")) {
         mode = 2;
         if (guarded_graphics(0, &gci, &gpl) != VK_ERROR_UNKNOWN) { std::printf("fail: the fault was not reported\n"); return 5; }
         if (gpl != VK_NULL_HANDLE) { std::printf("fail: a pipeline was published\n"); return 6; }
+    } else if (!std::strcmp(what, "fault-module")) {
+        mode = 3;
+        if (guarded_module_once(&mci, &module) != DRIVER_FAULT) { std::printf("fail: the fault was not reported\n"); return 5; }
+        if (module != VK_NULL_HANDLE || !driver_fault_hit) { std::printf("fail: a module was published\n"); return 6; }
     } else {
         std::printf("fail: unknown case %s\n", what);
         return 9;
@@ -90,7 +122,7 @@ int main(int argc, char **argv) {
     mode = 0;
     calls = 0;
     pl = gpl = 0;
-    if (guarded_compute(0, &ci, &pl) != VK_SUCCESS || pl != 0xcafe || calls != 1) {
+    if (guarded_compute_once(0, &ci, &pl) != VK_SUCCESS || pl != 0xcafe || calls != 1) {
         std::printf("fail: the next compile after the fault did not reach the driver\n");
         return 7;
     }
@@ -113,21 +145,23 @@ def main():
     if not compiler:
         raise SystemExit("C++ compiler not found: " + args.cxx)
     source = args.source.read_text(encoding="utf-8")
-    start, end = source.index(START) + len(START), source.index(END)
-    guard = source[start:end]
+    start = source.index(START)
+    answer = source.index(ANSWER)
+    guard = source[answer:source.index("\n}\n", answer) + 3] + source[start:source.index(END, start)]
     failures = []
     with tempfile.TemporaryDirectory(prefix="hookshot-fault-guard-") as tmp:
         cpp = Path(tmp) / "guard.cpp"
         cpp.write_text(HEAD + guard + MAIN, encoding="utf-8")
         binary = Path(tmp) / "guard"
-        build = subprocess.run([compiler, "-std=c++20", "-O1", "-Wall", "-Wextra", "-pthread", "-o", str(binary), str(cpp)],
+        build = subprocess.run([compiler, "-std=c++20", "-O1", "-Wall", "-Wextra", "-pthread", "-I" + str(args.source.resolve().parent),
+                                "-o", str(binary), str(cpp)],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         if build.returncode:
             raise SystemExit("the guard did not compile:\n" + build.stdout)
-        for case in ("ok", "fault", "fault-graphics", "fault-outside"):
+        for case in ("ok", "fault", "fault-graphics", "fault-module", "fault-outside"):
             run = subprocess.run([str(binary), case], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             killed = run.returncode == -signal.SIGSEGV
-            guarded_case = case in ("fault", "fault-graphics")
+            guarded_case = case in ("fault", "fault-graphics", "fault-module")
             if case == "fault-outside" or (args.expect_fault and guarded_case):
                 if not killed:
                     failures.append(case + ": the fault did not end the process: " + run.stdout.strip())

@@ -7211,9 +7211,11 @@ uint64_t fence();
 /// (tex_pages_any), no texture the GPU wrote ever listed there and no write-back ever made into its pages. With those,
 /// invalidate() does its ticket wait in two loads, finds "never written back", and returns at "no texture's storage there".
 /// No lock is taken and nothing waited for. 0: the call is made as before; always 0 unless RX_VK_INVALIDATE_QUICK=1, and
-/// with RX_VK_LOG_INVALIDATE, RX_VK_LOG_READBACK or RX_VK_INVALIDATE_WAIT set, which log or wait at every call. Every 10 s
+/// with RX_VK_LOG_INVALIDATE, RX_VK_LOG_READBACK, RX_VK_INVALIDATE_WAIT or RX_VK_INVALIDATE_WAIT_SIZES set, which log or wait. Every 10 s
 /// a line counts the calls left out and those made. Lab: the knob noinvq makes every call in its phases
 int invalidate_quick(uint64_t gpu, uint64_t size) {
+    static const bool sizes = getenv("RX_VK_INVALIDATE_WAIT_SIZES") != nullptr;
+    if (sizes) return 0;
     static const bool asked = inv_quick::on(getenv("RX_VK_INVALIDATE_QUICK"), getenv("RX_VK_LOG_INVALIDATE"),
                                                    getenv("RX_VK_LOG_READBACK"), getenv("RX_VK_INVALIDATE_WAIT"));
     if (!asked) return 0;

@@ -2106,8 +2106,12 @@ static void edits_save(void) {
         if (!f) { free(old); continue; }
         const uint32_t head[4] = {0x534c4e50u /* PNLS */, 1, paint ? 1u : 0u, ED_PLANE};
         fwrite(head, sizeof head, 1, f);
+        const int io = hos_guest_io_begin(plane(t, 0), ED_PLANE);
         fwrite(plane(t, 0), 1, ED_PLANE, f);
+        hos_guest_io_end(io);
+        const int paint_io = t->paint ? hos_guest_io_begin(paint, 2 * (uint64_t)ED_PLANE) : 0;
         if (paint) fwrite(paint, 1, 2 * (size_t)ED_PLANE, f);
+        hos_guest_io_end(paint_io);
         fclose(f);
         free(old);
         tiles_saved++;

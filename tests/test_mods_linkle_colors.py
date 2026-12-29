@@ -68,14 +68,22 @@ int main(int argc, char **argv) {
 """
 
 
-def cut(src):
+def loader_table(src):
+    """Entry, hash_str, link_colors_path, put, without the Survivors layer's walk and lookups between them (layer_index to tables_swap)"""
     start = src.index("typedef struct { char *key; char *host;")
-    m = re.search(r"static void put\(const char \*key.*?\n\}\n", src[start:], re.S)
+    layer = src.index("static int layer_index(Layer *l,", start)
+    after = src.index("static int link_colors_path(const char *host) {", layer)
+    m = re.search(r"static void put\(const char \*key.*?\n\}\n", src[after:], re.S)
+    return src[start:layer] + src[after:after + m.end()] if m else None
+
+
+def cut(src):
+    table = loader_table(src)
     mod_t = re.search(r"typedef struct \{ char path\[MAX_PATH\]; char name\[MAX_PATH\]; \} Mod;", src)
     cmp_ = re.search(r"static int mod_cmp\(const void \*a, const void \*b\) \{[^\n]*\}\n", src)
-    if not (m and mod_t and cmp_):
+    if not (table and mod_t and cmp_):
         return None
-    return mod_t.group(0) + "\n" + cmp_.group(0), src[start:start + m.end()]
+    return mod_t.group(0) + "\n" + cmp_.group(0), table
 
 
 def walk(mods):

@@ -166,6 +166,7 @@ int main(void) {
     const char *e = getenv("HOS_AUDIO_EFFECTS");
     effects = !(e && atoi(e) == 0);
     CHECK(effects_on() == effects);
+    (void)fx_seq;   /* (the Aux effects' constructors, which count it, are not in the cut) */
     splitter();
     reset();
     free(cmds);

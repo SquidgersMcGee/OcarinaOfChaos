@@ -166,9 +166,13 @@ static Obj *find_dead_locked(uint64_t key) {
 static uint64_t table_grown, table_compacted;
 static int compact_on(void) {
     static int on = -1;
-    if (on < 0) on = !getenv("HOS_SYNC_TABLE_COMPACT") || atoi(getenv("HOS_SYNC_TABLE_COMPACT")) != 0;
+    if (on < 0) {
+        const char *e = getenv("HOS_SYNC_TABLE_COMPACT");
+        on = !e || (e[0] && !(e[0] == '0' && !e[1]));   /* (no atoi: under mw_lock, as insert_locked) */
+    }
     return on;
 }
+static void compact_note_set(uint64_t slots, uint64_t live_n, uint64_t times, uint64_t grown);
 static int compact_locked(void) {   /* 1: the tombstones buried and the live objects put back, the size kept */
     uint64_t live_n = 0;
     for (uint64_t i = 0; i < cap; i++) live_n += table[i * tstride] && table[i * tstride]->kind;
@@ -193,8 +197,7 @@ static int compact_locked(void) {   /* 1: the tombstones buried and the live obj
     used = n;
     const uint64_t times = ++table_compacted;
     if (times <= 4 || times % 64 == 0)   /* (a long session's log shows whether the path is taken, and how often) */
-        hos_log("sync: the objects' table compacted at %llu slots, %llu objects live (%llu compactions, %llu growths so far)",
-                (unsigned long long)cap, (unsigned long long)n, (unsigned long long)times, (unsigned long long)table_grown);
+        compact_note_set(cap, n, times, table_grown);
     return 1;
 }
 
@@ -273,6 +276,11 @@ typedef struct { uint64_t key; Obj *o; } ObjWay;
 enum { OBJ_CACHE_WAYS = 4, OBJ_CACHE_DEFAULT = 16384, OBJ_CACHE_DUE = 65536 };
 static _Thread_local uint32_t obj_cache_lookups, obj_cache_missed;
 static _Thread_local int obj_cache_due;
+static _Thread_local struct { uint64_t slots, live, times, grown; } compact_note;   /* (said by obj, outside every host lock) */
+static void compact_note_set(uint64_t slots, uint64_t live_n, uint64_t times, uint64_t grown) {
+    compact_note.slots = slots, compact_note.live = live_n, compact_note.times = times, compact_note.grown = grown;
+    obj_cache_due = 1;
+}
 /* HOS_OBJ_CACHE: unset, empty or not a number 16,384; 0 the direct-mapped cache; else 256 to 65,536, down to a power of two */
 static int obj_cache_entries(void) {
     static int n = -1;
@@ -341,6 +349,12 @@ static void obj_cache_flush(void) {
     static uint64_t lookups, missed;
     static int64_t said;
     obj_cache_due = 0;
+    if (compact_note.times) {
+        hos_log("sync: the objects' table compacted at %llu slots, %llu objects live (%llu compactions, %llu growths so far)",
+                (unsigned long long)compact_note.slots, (unsigned long long)compact_note.live,
+                (unsigned long long)compact_note.times, (unsigned long long)compact_note.grown);
+        compact_note.times = 0;
+    }
     __atomic_fetch_add(&lookups, obj_cache_lookups, __ATOMIC_RELAXED);
     __atomic_fetch_add(&missed, obj_cache_missed, __ATOMIC_RELAXED);
     obj_cache_lookups = obj_cache_missed = 0;

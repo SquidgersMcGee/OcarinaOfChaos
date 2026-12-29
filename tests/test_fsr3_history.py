@@ -81,6 +81,19 @@ int main() {
     fgr::Pose none;
     CHECK(fgr::camera_cut(none, at(0, 0), 16.667f, up) && fgr::camera_cut(at(0, 0), at(NAN, 0), 16.667f, up));
 
+    // a Survivors map scroll moves the camera by whole tiles: taken out of the move, it is no cut
+    {
+        float by[3];
+        fgr::Pose before = at(0, 0);
+        const fgr::Pose now = at(120.3f, 2);
+        CHECK(fgr::camera_cut(before, now, 16.667f, up) && fgr::scroll_jump(before, now, 60.0f, by));
+        CHECK(by[0] == 120.0f && by[1] == 0.0f && by[2] == 0.0f);
+        for (int i = 0; i < 3; i++) before.pos[i] += by[i];
+        CHECK(!fgr::camera_cut(before, now, 16.667f, up));
+        CHECK(!fgr::scroll_jump(at(0, 0), at(30.0f, 0), 60.0f, by) && !fgr::scroll_jump(at(0, 0), at(0.4f, 0), 60.0f, by));
+        CHECK(!fgr::scroll_jump(at(0, 0), now, 0.0f, by));   // (no scroll tile: not Survivors)
+    }
+
     // AMD's jitter length: by the width, truncated, no cap
     CHECK(fsr3_math::jitter_phases(1280, 1920) == 18);    // (Quality, 1.5x)
     CHECK(fsr3_math::jitter_phases(960, 1920) == 32);     // (Performance)
@@ -127,18 +140,27 @@ def function(source, head, last=False):
     return source[start:source.index("\n}\n", start) + 3]
 
 
+CUT = "framegen_rows::camera_cut(before, pose, dt, framegen_rows::kUpscalerCut)"
+CHAIN = "bool chain(VkCommandBuffer cmd, int mode, Engine& engine, const Camera& cam,"
+
+
 def checks(fsr3, inputs, temporal):
     prep = function(inputs, "bool prepare(VkCommandBuffer cmd, Texture* in, VkImageView in_view, Frame& out, bool linear) {")
     # FSR3-04: after a held present and at a camera cut (the upscalers' rule), and no more at another render size (FSR3-02)
     check("const bool held = !gap && present_held_last();" in prep, "FSR 3.1's inputs start no new history after a held present")
-    check("framegen_rows::camera_cut(s.last_pose, pose, dt, framegen_rows::kUpscalerCut)" in prep,
+    scroll = ("framegen_rows::Pose before = s.last_pose;", "if (framegen_rows::scroll_jump(before, pose, tile, scrolled)) {",
+              "for (int i = 0; i < 3; i++) before.pos[i] += scrolled[i];", CUT)
+    for name, text in (("FSR 3.1's inputs", prep), ("the chain", function(temporal, CHAIN, last=True))):
+        at = [text.find(line) for line in scroll]
+        check(-1 not in at and at == sorted(at), name + ": a Survivors map scroll is not taken out of the move before the cut rule")
+    check(CUT in prep,
           "FSR 3.1's inputs have no camera cut, or not with the upscalers' 30-degree rule")
     check("bool reset = gap || held || cut;" in prep, "FSR 3.1's inputs' reset is not the gap, the hold and the cut")
     check("s.frame.width != rw" not in prep, "FSR 3.1's inputs still start a new history at another render size")
     check(prep.index("bool reset = gap || held || cut;") < prep.index("const bool motion = !reset &&"),
           "the reset is decided after the motion it turns off")
-    chain = function(temporal, "bool chain(VkCommandBuffer cmd, int mode, Engine& engine, const Camera& cam,", last=True)
-    check("framegen_rows::camera_cut(s.last_pose, pose, dt, framegen_rows::kUpscalerCut)" in chain and
+    chain = function(temporal, CHAIN, last=True)
+    check(CUT in chain and
           "bool reset = !last || now - last > 2 || present_held_last() || cut;" in chain,
           "the chain (DLSS, FSR 4) starts no new history at a camera cut")
     # FSR3-02: the frame's render size into the constants and the downsampler, the images' size as the max
@@ -184,8 +206,9 @@ def checks(fsr3, inputs, temporal):
 
 MUTATIONS = [
     ("the old reset", "inputs", "bool reset = gap || held || cut;", "bool reset = gap || cut;"),
-    ("the old cut rule", "inputs", "framegen_rows::camera_cut(s.last_pose, pose, dt, framegen_rows::kUpscalerCut)",
-     "framegen_rows::camera_cut(s.last_pose, pose, dt)"),
+    ("the old cut rule", "inputs", CUT, "framegen_rows::camera_cut(before, pose, dt)"),
+    ("a scroll cuts FSR 3.1's history", "inputs", "before.pos[i] += scrolled[i];", ""),
+    ("a scroll cuts the chain's history", "temporal", "before.pos[i] += scrolled[i];", ""),
     ("the old chain reset", "temporal", "bool reset = !last || now - last > 2 || present_held_last() || cut;",
      "bool reset = !last || now - last > 2 || present_held_last();"),
     ("the old max render size", "fsr3", "k.max_render_size[0] = (int32_t)g.render_width", "k.max_render_size[0] = rw"),

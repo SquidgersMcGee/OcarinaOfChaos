@@ -8,8 +8,10 @@ write-back does not see (a bare table entry's guessed range past its first 64 by
 what they were.
 
 Cuts the production code (memory_rb_refresh and its bookkeeping, gpu_buffer_bind's write-back note, the texture
-recording hooks and vk_draw.cpp's storage-descriptor binding) into tests/parallel_rb_refresh_test.cpp and runs three
-cases: parallel (the meter's sum), untracked (a bare entry's write past its head), serial (the copies, exactly).
+recording hooks and vk_draw.cpp's storage-descriptor binding) into tests/parallel_rb_refresh_test.cpp and runs four
+cases: parallel (the meter's sum), untracked (a bare entry's write past its head), serial (the copies, exactly),
+unwritten (a recording that writes no read-back page copies none). Each as by default and with
+RX_VK_RB_REFRESH_WRITTEN=0 (every page in every recording).
 
 python -I -B tests/test_parallel_rb_refresh.py [--cxx g++]
 """
@@ -24,7 +26,7 @@ import tempfile
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = ("parallel", "untracked", "serial")
+CASES = ("parallel", "untracked", "serial", "unwritten")
 
 
 def block(source, marker):
@@ -57,7 +59,7 @@ def main():
 
     # (the layout the fixture models: the part before, the segments and the part after share one submission)
     par = cut(replay, "memory_sync_mirrors_before_segments();   // (in r's uploads", "Recording& nr = begin_recording(rec_cur_value);")
-    for step in ("submit_recording(r, false);", "texture_begin_recording(j->r->upload, j->r->value);", "j->uploads = texture_uploads_recorded();"):
+    for step in ("submit_recording(r, false, 0, true);", "texture_begin_recording(j->r->upload, j->r->value);", "j->uploads = texture_uploads_recorded();"):
         if step not in par:
             raise SystemExit("the parallel block no longer has: " + step)
     if "memory_begin_submission" in par or "memory_end_submission" in par:
@@ -68,6 +70,7 @@ def main():
         "rb_bufferref.inc": block(internal, "struct BufferRef {") + ";\n",
         "rb_pool.inc": block(memory, "struct Pool {") + ";\n",
         "rb_writeback.inc": block(memory, "struct WriteBack {") + ";\n",
+        "rb_latepage.inc": block(memory, "struct LateGpuPage {") + ";\n",
         "rb_refresh.inc": cut(memory, "// ---- (from PR 430, YunaraDebugs) Readback pages", "BufferRef gpu_buffer(uint64_t gpu, uint64_t size) {"),
         "rb_bindtail.inc": cut(block(memory, "BufferRef gpu_buffer_bind("),
                                "if (p->synced_epoch != mirror_epoch || p->sync_seg > texture_segment()) mirror_sync(*p);",
@@ -101,12 +104,14 @@ def main():
         if r.returncode:
             print(r.stdout + r.stderr)
             raise SystemExit("the fixture did not build")
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_")}
         for case in CASES:
-            r = subprocess.run([str(binary), case], capture_output=True, text=True, timeout=60)
-            print(r.stdout, end="")
-            print(r.stderr, end="", file=sys.stderr)
-            if r.returncode:
-                failed.append(case)
+            for label, env in ((case, clean), (case + " (RX_VK_RB_REFRESH_WRITTEN=0)", dict(clean, RX_VK_RB_REFRESH_WRITTEN="0"))):
+                r = subprocess.run([str(binary), case], env=env, capture_output=True, text=True, timeout=60)
+                print(r.stdout, end="")
+                print(r.stderr, end="", file=sys.stderr)
+                if r.returncode:
+                    failed.append(label)
     if failed:
         raise SystemExit("FAIL: the readback refresh lost GPU writes or changed serial copies: " + ", ".join(failed))
     print("PASS: a parallel replay's refresh keeps the submission's GPU writes; serial copies are unchanged")

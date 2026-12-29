@@ -82,6 +82,9 @@ volatile float hos_text_scale;
 volatile int hos_text_read_aloud;   /* ((Triforce, 12-04) host/nn_vi.c: the sages' words read aloud */
 volatile uint64_t hos_step_probe, hos_res_module;
 volatile uint32_t hos_frame_seconds_bits;
+volatile int survivors_held;
+static double pause_step;
+double survivors_pause_step(void) { return pause_step; }
 static volatile int step_pace;   /* (host/nn_vi.c's, which realtime_step notes its pace in: tests/test_frame_carry_cap60.py) */
 @HOST@
 static uint64_t a64_fpx_div32_div32(void *c, uint64_t a, uint64_t b) {
@@ -119,6 +122,15 @@ int main(int argc, char **argv) {
         CHECK(near(frames(10, 1.0 / 40), 1.0 / 40) && *rate == 40 && near(lifted_step(60.0f, (float)*rate), 1.5));
         CHECK(near(frames(10, 1.0 / 1000), 1.0 / 240));   /* (the shortest step) */
         CHECK(near(frames(10, 0.2), 4.0 / 60));           /* (the longest, as the rate's 15) */
+    } else if (!strcmp(mode, "held")) {
+        CHECK(near(frames(60, 1.0 / 120), 1.0 / 120));
+        survivors_held = 1;
+        frames(5, 1.0 / 120);
+        CHECK(hos_frame_seconds_bits == 0x80000000u && lifted_step(60.0f, 60.0f) == 0.0f);   /* (a step of 0, the hook still on) */
+        pause_step = 0.0005;
+        CHECK(near(frames(5, 1.0 / 120), 0.0005));
+        survivors_held = 0;
+        CHECK(near(frames(10, 1.0 / 120), 1.0 / 120));
     } else if (!strcmp(mode, "cap 60")) {
         CHECK(frames(72000, 1.0 / 120) == 0.0f && *rate == 60 && *limit == 60);
         /* A long unpaced stretch must repay only bounded debt, including the five-frame smoothing transition. */
@@ -205,7 +217,7 @@ def main():
         c.write_text(fixture, encoding="utf-8")
         subprocess.run([a.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "host"), str(c), "-o", str(exe), "-lm"],
                        check=True)
-        for mode, cap, step in (("cap 120", "120", None), ("cap 60", None, None), ("step off", "120", "0"), ("no hook", "120", None),
+        for mode, cap, step in (("cap 120", "120", None), ("held", "120", None), ("cap 60", None, None), ("step off", "120", "0"), ("no hook", "120", None),
                                 ("steady 120", "120", None), ("steady 60", None, None)):
             env = {k: v for k, v in os.environ.items() if not k.startswith("HOS_")}
             if cap:

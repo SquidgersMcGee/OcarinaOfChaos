@@ -72,7 +72,8 @@ def check_source(src, dev):
     # (Linux's main: the one whose crash-window helper block, host/hos_crash_dialog.c, is followed by the display's start)
     main = block(src, "int main(int argc, char **argv) {\n    {   /* ((Triforce) the crash window's helper")
     helper_end = "        if (helper >= 0) return helper;\n    }\n"
-    mcp = '    for (int i = 1; i < argc; i++)\n        if (!strcmp(argv[i], "--mcp")) return hos_mcp_main();\n'   # (host/hos_mcp.c's run)
+    mcp = '    for (int i = 1; i < argc; i++)\n        if (!strcmp(argv[i], "--mcp")) return hos_mcp_main();\n' \
+          '        else if (!strcmp(argv[i], "--watch-send")) return hos_watch_main();\n'   # (host/hos_mcp.c's runs)
     if not any(helper_end + between + "    int hos_display_init(void);" in main for between in ("", mcp)):
         fail("Linux's main does not start with the crash window's helper, then the display's start")
     load, call = main.index("load_hookshot_env();"), main.index("driver_env_choose();")

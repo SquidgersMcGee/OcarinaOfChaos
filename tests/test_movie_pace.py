@@ -153,6 +153,9 @@ static void present(int movie, int64_t frame_ns) {
     pace_period_ns = 1000000000LL / pace_fps();
     realtime_step(clock_ns);
 }
+volatile int survivors_held;
+static double held_step;   /* (survivors.ini's pause_step) */
+double survivors_pause_step(void) { return held_step; }
 static float seconds_given(void) {   /* (what the frame-time hook reads: 0 when the game steps by its own rate) */
     const uint32_t bits = hos_frame_seconds_bits;
     float f;
@@ -188,6 +191,16 @@ int main(int argc, char **argv) {
             clock_ns += 5000 * ms;
             movie_pace_decide();
             CHECK(pace_fps() == cap);
+        }
+    } else if (!strcmp(mode, "held")) {   /* (Survivors' cards or pause menu: its own step, and the game's again after) */
+        hos_step_probe = 0x2000;
+        for (int i = 0; i < 3; i++) {
+            survivors_held = 1, held_step = i == 1 ? 0.0 : 0.0001;
+            present(i == 2, 1000000000LL / 60);
+            CHECK(hos_frame_seconds_bits != 0 && seconds_given() == (float)held_step && *rate == 60);
+            survivors_held = 0;
+            for (int k = 0; k < 30; k++) present(0, 1000000000LL / 60);
+            CHECK(hos_frame_seconds_bits == 0 && *rate == 60 && *limit == 60);
         }
     } else {
         const int hook = !strcmp(mode, "step"), off = !strcmp(mode, "step-off");
@@ -243,6 +256,7 @@ CASES = [
     ("step-nohook", 60, 240, {}),
     ("step", 60, 240, {"HOS_STEP_STEADY": "0"}),                           # (the mean of five in place of the steady step)
     ("step-off", 60, 60, {"HOS_MOVIE_PACE": "0"}),
+    ("held", 60, 240, {}),
 ]
 
 

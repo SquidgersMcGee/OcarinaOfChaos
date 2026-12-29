@@ -40,6 +40,8 @@ def block(text, marker):
 def ternary(expr, names):
     """Evaluates a C chain of `cond ? a : b` over integer names (no calls, no casts)."""
     expr = re.sub(r"\b(\d+)[uU]\b", r"\1", expr.strip())
+    if re.fullmatch(r"\([^()]*\)", expr):
+        expr = expr[1:-1]
     depth = 0
     for i, ch in enumerate(expr):
         if ch == "?" and depth == 0:
@@ -64,9 +66,14 @@ def main():
     found = re.search(r"const uint32_t topology = ([^;]+);", registers)
     if not found:
         raise SystemExit("mesh_registers_of: no topology line")
-    to_gl = {control: ternary(found.group(1).replace("mesh.topology", "t"), {"t": control}) for control in (1, 3)}
-    if to_gl != {1: 0, 3: 4}:
-        raise SystemExit("control topology 1 must be points (GL 0) and 3 triangles (GL 4), got %r" % to_gl)
+    if 'static const bool as_lines = getenv("RX_VK_MESH_LINES") != nullptr;' not in registers:
+        raise SystemExit("mesh_registers_of: lines are not only for RX_VK_MESH_LINES")
+    for as_lines, want in ((False, {1: 0, 3: 4}), (True, {1: 1, 3: 4})):
+        to_gl = {control: ternary(found.group(1).replace("mesh.topology", "t"), {"t": control, "as_lines": as_lines})
+                 for control in (1, 3)}
+        if to_gl != want:
+            raise SystemExit("control topology 1 must be points (GL 0; lines, 1, with RX_VK_MESH_LINES) and 3 triangles "
+                             "(GL 4), got %r with as_lines %r" % (to_gl, as_lines))
 
     info = INFO.read_text(encoding="utf-8")
     corners_body = block(info, "u32 Corners() const")

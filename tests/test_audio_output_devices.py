@@ -33,7 +33,10 @@ def sources():
     assert "&& r.value != &output_pick &&" in menu, "the Output device row's number is saved"   # ((Triforce) and DLSS 5's preset: not saved
     assert 'put("audio_output_device_id", output_want);' in menu and 'put("audio_output_device_name", output_saved_name);' in menu
     tick = menu[menu.index("void menu_tick() {"):]
-    assert tick.count("refresh_outputs();") == 1 and "if (open_now.load()) refresh_outputs();" in tick, \
+    pause = tick[tick.index("if (survivors_options_asked && !options_asked_now && !options_press_held) {"):]
+    pause = pause[:pause.index("\n    }\n")]
+    assert "open_now = true" in pause and "refresh_outputs();" in pause, "the pause menu's Options do not list the devices"
+    assert tick.count("refresh_outputs();") == 2 and "if (open_now.load()) refresh_outputs();" in tick, \
         "the devices are listed again other than when the menu opens"
     assert "if (r.value == &output_pick && output_forced()) return;" in menu, "HOS_AUDIO_DEVICE does not hold the row"
     mixer = audio[audio.index("static DWORD WINAPI renderer_main"):]

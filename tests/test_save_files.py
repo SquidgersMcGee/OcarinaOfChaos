@@ -234,6 +234,8 @@ def main():
         (tmp / "save_files_constants.inc").write_text(
             "".join(block(api, start) + ";\n" for start in ("enum { HOS_OPT_FILES_TEXT = 180", "enum { HOS_FILES_ASK_SURVIVORS = 100", "enum { HOS_FILE_SAVED = 1")), encoding="utf-8")
         exe = tmp / "host.exe"
+        if "clang" not in Path(a.cc).name:   # (gcc does not see that last_saved skips a folder name over 40 characters)
+            warnings.append("-Wno-format-truncation")
         run([a.cc] + warnings + ["-Wno-unused-function", "-I" + str(ROOT / "host"), "-I" + str(tmp), str(ROOT / "tests" / "save_files_host_test.c"),
                                  "-o", str(exe)])
         game = tmp / "game folder"

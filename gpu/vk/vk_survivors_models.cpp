@@ -1,5 +1,5 @@
 #define salesman survivors_rig   // a copy of the Salesman's file reader and rasterizer, under its own name
-#include "vk_salesman.cpp"
+#include "vk_salesman.inl"
 #undef salesman
 
 #include "survivors_select.h"

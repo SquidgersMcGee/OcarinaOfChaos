@@ -71,6 +71,10 @@ int hos_input_last(void) { return input_last; }
 void hos_input_mouse_used(void) { input_last = 1; }
 int64_t hos_oot_player_seen_ns(void) { return link_seen; }
 void hos_hid_rstick_said(char *who, size_t cap) { snprintf(who, cap, "nothing"); }   /* (nn_hid.c: who pushed the right stick) */
+/* ((Survivors) host/survivors_camera.c: the arena's camera, held at arena_yaw while it is on) */
+static int arena_on;
+static float arena_yaw;
+int hos_survivors_camera(uint64_t cam, uint32_t state, float *yaw) { (void)cam, (void)state; if (arena_on) *yaw = arena_yaw; return arena_on; }
 int hos_mouse_native(void);
 void hos_mouse_native_free(int free);
 void hos_mouse_native_stick(int held);
@@ -238,6 +242,13 @@ int main(void) {
     for (int i = 0; i < 90; i++) frame(0, 0);
     CHECK(geti_(CAM + 0x204) == 4);
     follow_row = 0;
+    /* ((Survivors) the arena holds the yaw: the mouse turns nothing and its motion is left) */
+    state(3);
+    seed_at(10, 30);
+    arena_on = 1, arena_yaw = 77;
+    frame(10, 5);
+    CHECK(near(getf(YAW), 77.0f) && near(getf(PITCH), 10.0f) && move_x == 10 && move_y == 5);
+    arena_on = 0, move_x = move_y = 0;
     if (!fails) printf("PASS\n");
     return fails != 0;
 }

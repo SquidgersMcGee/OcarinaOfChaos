@@ -114,6 +114,7 @@ const std::vector<uint32_t>* renodx_replacement(uint32_t) { return nullptr; }
 #include "spv_fog.h"
 #include "spv_nan_select.h"
 #include "spv_terrain.h"
+#include "survivors_moss_list.h"
 static std::mutex terrain_frame_lock;
 static std::unordered_set<uint32_t> terrain_frame_crcs;
 #define PROF_EXACT()   // (vk_prof.h's exact-timing scope, since #989: nothing to time here)
@@ -177,6 +178,12 @@ std::atomic<bool> programs_in_play{false};
 std::unique_ptr<Program> read_light(FILE*, std::mutex*, uint64_t, const DiskRecord&) { return nullptr; }
 void order_note(uint64_t) {}
 void readahead_why(uint64_t) {}
+bool survivors_playing = false, survivors_list = false;
+struct Host {
+    int (*survivors_playing)();
+} host_s{[] { return (int)survivors_playing; }};
+Host* host = &host_s;
+bool survivors_moss_list_on() { return survivors_list; }
 #include <chrono>
 #include "cache_functions.inc"
 void load(uint64_t key, std::vector<std::unique_ptr<Program>>& programs) {   // (as program_pick calls it)
@@ -202,7 +209,45 @@ void save(uint64_t key, bool empty_second = false, int bad_answer = 0) {
     std::vector<std::vector<uint32_t>> code{{0x07230203}, {0x07230203}};
     if (empty_second) code[1].clear();
     program_cache_save(program, code);
-    CHECK(disk_records.at(key).size() > 0);
+    CHECK(survivors_moss(key) || disk_records.at(key).size() > 0);
+}
+/// A Survivors level's own programs: a key apart from the game's, never written and never read back
+void survivors_scenario() {
+    std::vector<uint64_t> game(std::begin(kMossKeys), std::end(kMossKeys));
+    game.insert(game.end(), std::begin(survivors_moss_list::kCullKeys), std::end(survivors_moss_list::kCullKeys));
+    game.insert(game.end(), std::begin(survivors_moss_list::kBladeKeys), std::end(survivors_moss_list::kBladeKeys));
+    CHECK(game.size() == 7 && survivors_moss_key(7) == 7 && survivors_cull_key(7) == 7);
+    std::vector<std::unique_ptr<Program>> programs;
+    for (size_t i = 0; i < game.size(); i++) {
+        const bool moss = i < 2;
+        const auto key_now = [&] { return moss ? survivors_moss_key(game[i]) : survivors_cull_key(game[i]); };
+        survivors_playing = false, survivors_list = true;
+        CHECK(key_now() == game[i] && !survivors_moss(game[i]));
+        survivors_playing = true, survivors_list = false;
+        CHECK((key_now() == game[i]) == !moss);
+        survivors_list = true;
+        const uint64_t ours = key_now();
+        CHECK(ours != game[i] && survivors_moss(ours));
+        Program g, o;
+        g.key = game[i], o.key = ours;
+        CHECK(survivors_cull_stale(&g) == !moss && !survivors_cull_stale(&o));
+        survivors_playing = false;
+        CHECK(!survivors_cull_stale(&g) && survivors_cull_stale(&o) == !moss);
+        save(ours);
+        CHECK(!disk_records.count(ours));
+        save(game[i]);
+        disk_records[ours] = disk_records.at(game[i]);
+        load(ours, programs);
+        CHECK(programs.size() == i && disk_records.count(ours));
+        load(game[i], programs);
+        CHECK(programs.size() == i + 1);
+    }
+    CHECK(created == 2 * game.size() && releases == 0);
+    for (auto& p : programs)
+        for (auto& stage : p->stages) vkDestroyShaderModule(dev.device, stage.module, nullptr);
+    CHECK(created == releases);
+    CHECK(std::fclose(disk_in) == 0);
+    std::puts("PASS: a Survivors level's programs stay out of the cache");
 }
 void release_accepted(std::vector<std::unique_ptr<Program>>& programs) {
     for (auto& p : programs) for (auto& stage : p->stages) {
@@ -217,6 +262,7 @@ int main(int argc, char** argv) {
     disk_in = disk_out = std::tmpfile();
     CHECK(disk_in);
     const std::string scenario = argv[1];
+    if (scenario == "survivors") return survivors_scenario(), 0;
     save(7, scenario == "empty", scenario == "answer_stage" ? 1 : scenario == "answer_desc" ? 2 : 0);
     if (scenario == "first") fail_at = 1;
     if (scenario == "second" || scenario == "mixed") fail_at = 2;

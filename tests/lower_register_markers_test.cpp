@@ -1,10 +1,11 @@
 // Synthetic native instructions built from encoding fields, not copied from a game program.
-// Check the effective FFMA operands after interpreting the lowering's REGMAP prefixes.
+// Check the effective FFMA operands after interpreting the fallback lowering's REGMAP prefixes, and the first lowering's
+// register copies (register_pressure.h).
 //   python -I -B tests/test_lower_register_markers.py
 #include <array>
 #include <cstdio>
 #include <vector>
-#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
+#include "lower_ampere.h"
 
 using Shader::Ampere::Instruction;
 
@@ -16,6 +17,48 @@ Instruction fma(u32 dst, u32 a, u32 b, u32 c) {
     return Instruction{{0x7223U | (dst << 16) | (a << 24), b, c | 0x10000U, 0}};
 }
 
+// The first lowering borrows low registers for the native high ones (bank 1), their own values kept in bank 2.
+bool check_copies(u32 dst, u32 a, u32 b, u32 c) {
+    const std::vector<Instruction> code{Instruction{{0x7c02U, 5, 0x08000f00U, 0}}, fma(dst, a, b, c), kExit};
+    const auto lowered = Shader::Ampere::LowerToMaxwell(code);
+    if (!lowered) {
+        std::fprintf(stderr, "register copies: lowering failed: %.*s\n", int(lowered.error.size()), lowered.error.data());
+        return false;
+    }
+    constexpr u32 product = 0x10000;
+    std::array<std::array<u32, 256>, 3> held{};
+    for (u32 bank = 0; bank < 3; ++bank)
+        for (u32 r = 0; r < 256; ++r) held[bank][r] = bank * 256 + r;
+    auto want = held;
+    want[dst >= 216 ? 1 : 0][dst] = product;
+    u32 found = 0;
+    for (u32 i = lowered.source_instruction_offsets[1]; i < lowered.source_instruction_offsets[2]; ++i) {
+        const u64 w = lowered.instructions[i];
+        const u32 to = w & 0xff, to_bank = (w >> 8) & 3, from_bank = (w >> 10) & 3, from = (w >> 20) & 0xff;
+        if ((w & 0xff80000000000000ULL) == 0x5980000000000000ULL) {
+            const auto native = [](u32 r) { return r >= 216 ? 256 + r : r; };
+            if (held[0][(w >> 8) & 0xff] != native(a) || held[0][(w >> 20) & 0xff] != native(b) ||
+                held[0][(w >> 39) & 0xff] != native(c)) {
+                std::fprintf(stderr, "register copies: FFMA %u,%u,%u,%u reads other registers\n", dst, a, b, c);
+                return false;
+            }
+            held[0][to] = product;
+            ++found;
+        } else if (to_bank < 3 && from_bank < 3 && w == Shader::Ampere::NativeRegisterCopy(to_bank, to, from_bank, from)) {
+            held[to_bank][to] = held[from_bank][from];
+        } else {
+            std::fprintf(stderr, "register copies: unexpected word %016llx\n", static_cast<unsigned long long>(w));
+            return false;
+        }
+    }
+    want[2] = held[2];
+    if (found != 1 || held != want) {
+        std::fprintf(stderr, "register copies: FFMA %u,%u,%u,%u leaves other registers changed\n", dst, a, b, c);
+        return false;
+    }
+    return true;
+}
+
 bool check(u32 dst, u32 a, u32 b, u32 c, bool uniform) {
     std::vector<Instruction> code;
     // Referencing UR5 reserves the emulated uniform bank, so native GPRs >=216 are extended.
@@ -23,7 +66,7 @@ bool check(u32 dst, u32 a, u32 b, u32 c, bool uniform) {
     if (uniform) code.push_back(Instruction{{0x7c02U, 5, 0x08000f00U, 0}}); // MOV R0, UR5
     code.push_back(fma(dst, a, b, c));
     code.push_back(kExit);
-    const auto lowered = Shader::Ampere::LowerToMaxwell(code);
+    const auto lowered = lower_fallback(code);
     if (!lowered) {
         std::fprintf(stderr, "register markers: lowering failed: %.*s\n",
                      int(lowered.error.size()), lowered.error.data());
@@ -76,6 +119,10 @@ int main() {
             failures += !check(dst, source, 17, dst, uniform);
             ++cases;
         }
+        failures += !check_copies(238, 17, source, 238);
+        failures += !check_copies(238, source, 17, 238);
+        failures += !check_copies(213, 210, source, 238);
+        cases += 3;
     }
     // Two occupied marker-bank blocks, with a repeated destination/addend that must remain shared.
     failures += !check(248, 220, 216, 248, false);

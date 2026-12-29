@@ -36,7 +36,7 @@ typedef struct { int closed, kind; } HostHandle;
 typedef HostHandle *HANDLE;
 typedef struct { HANDLE handle, wake; } HosThread;
 static HosThread *threads[1024], *destroying;
-static int nthreads, threads_lock, lock_held, frees, thread_closes, wake_closes, check_free_order;
+static int nthreads, threads_lock, lock_held, frees, thread_closes, wake_closes, check_free_order, gen_bumps;
 
 static void AcquireSRWLockExclusive(int *lock) {
     CHECK(lock == &threads_lock && !lock_held, "invalid registry lock acquisition");
@@ -45,6 +45,12 @@ static void AcquireSRWLockExclusive(int *lock) {
 static void ReleaseSRWLockExclusive(int *lock) {
     CHECK(lock == &threads_lock && lock_held, "invalid registry lock release");
     lock_held = 0;
+}
+static void thread_gen_bump(void) {
+    CHECK(lock_held, "the registry's generation moved outside its lock");
+    for (int i = 0; i < nthreads; i++)
+        CHECK(threads[i] != destroying, "the generation moved before the thread left the registry");
+    gen_bumps++;
 }
 static void check_unregistered(void) {
     CHECK(!lock_held, "resource released while registry lock held");
@@ -81,6 +87,7 @@ static void checked_free(void *memory) {
 static void cycle(int handles, int registered) {
     HostHandle thread = {0, 1}, wake = {0, 2};
     HosThread before = {NULL, NULL}, after = {NULL, NULL};
+    gen_bumps = 0;
     destroying = (HosThread *)calloc(1, sizeof *destroying);
     CHECK(destroying != NULL, "allocation failed");
     if (handles & 1) destroying->handle = &thread;
@@ -90,6 +97,7 @@ static void cycle(int handles, int registered) {
     else { threads[1] = &after; nthreads = 2; }
     hos_thread_destroy(destroying);
     CHECK(nthreads == 2, "wrong registry size after destroy");
+    CHECK(gen_bumps == 1, "the registry's generation did not move once");
     CHECK(threads[0] == &before && threads[1] == &after, "surviving registry entries changed");
     destroying = NULL;
 }

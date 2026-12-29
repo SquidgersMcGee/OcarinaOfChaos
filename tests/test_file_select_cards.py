@@ -136,8 +136,8 @@ def main():
     check("files_focus[i].step(now, i == files_choice, settle);" in page and "ui::alpha(ui::kCursor, k)" in page and
           "ui::glow_layers(c, cursor_glow, a - m, b + m, 150, 120, ui::kCursorGlow, ui::kCursorGlowBase, ui::kCursorGlowHdr, k);" in page,
           "a card's cursor does not fade in and out as the game's settings' buttons'")
-    check("files_screen.step(prof_now(), open_now.load() && page == kFilesPage);" in menu and
-          "files_blur.store(open_now.load() && page == kFilesPage && files_at_title, std::memory_order_relaxed);" in menu and
+    check("files_screen.step(prof_now(), open_now.load() && (page == kFilesPage || page == kSurvivorsPage));" in menu and
+          "files_blur.store(open_now.load() && ((page == kFilesPage && files_at_title) || page == kSurvivorsPage), std::memory_order_relaxed);" in menu and
           "bool menu_backdrop_blurred() { return files_blur.load(std::memory_order_relaxed); }" in menu,
           "Save Select's In is not stepped, or the picture behind it over the title not asked out of focus")
     framegen = (VK / "vk_framegen.cpp").read_text(encoding="utf-8")

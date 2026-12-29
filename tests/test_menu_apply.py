@@ -134,7 +134,7 @@ def renderer():
     check("if (id == HOS_OPT_STEADY_ROW) return menu_steady_row();" in replay, "the host is not told the Steady row")
     api = (VK / "vk_api.h").read_text(encoding="utf-8")
     check("enum { HOS_OPT_STEADY_ROW = 430 };" in api and "enum { HOS_OPT_RES_HELD = 431 };" in api, "the two options' numbers")
-    check("#define MKWVK_API_VERSION 49" in api, "MKWVK_API_VERSION is 49")
+    check("#define MKWVK_API_VERSION 53" in api, "MKWVK_API_VERSION is 53")
 
 
 def host():
@@ -237,7 +237,7 @@ def menu():
     # (inside the game's own Options screen the game's list showed through under the question's text: darker there)
     check("dim_page(c, ui::rgba(8, 5, 2, c.over_game ? 215 : 110));" in ask, "the question does not dim the game's own screen")
     ui = (VK / "vk_ui.h").read_text(encoding="utf-8")
-    check("kClear, kApply };" in ui and "case kApply: return icon(x, c.apply_icon);" in ui and
+    check("kClear, kApply, kButtonX, kButtonY };" in ui and "case kApply: return icon(x, c.apply_icon);" in ui and
           "if (pr.g == kApply && !c.pad) return key(x, c.key_apply);" in ui, "vk_ui.h has no Apply guide")
 
 

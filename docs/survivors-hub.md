@@ -322,7 +322,7 @@ Asked by the user: the level's name and its stats on the difficulty page. Code: 
   next start if none of these came first. The clock taken is `survivors_run_seconds()` as last read while the run was
   open (`survivors_stats_tick`, each frame after the waves). In a boss room that clock stands still from the portal on,
   so a win there takes the time Link stepped through the portal.
-- **Sent** as `HOS_OPT_SURVIVORS_STAT` (432): `level << 26 | difficulty << 24 | kind << 22 | value`, kind 0 best, 1
+- **Sent** as `HOS_OPT_SURVIVORS_STAT` (460): `level << 26 | difficulty << 24 | kind << 22 | value`, kind 0 best, 1
   longest, 2 runs, 3 won; at most 16 levels, 4 difficulties and a value of 2^22 - 1 (a larger one is sent as that).
   Sent at each level start (with the beaten bits) and after each run's start and end.
 - **Shown** in each open difficulty's box, a column 760 units in from its left edge: "Best time 12:34" (or "Not beaten

@@ -31,7 +31,7 @@ def main():
     source = (ROOT / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
     helper = function(source, "void append_capture_copy(")
     sync = function(source, "void mirror_sync(Pool& p)")
-    if "append_capture_copy(cap_runs[b->second.buffer]," not in sync:
+    if sync.count("append_capture_copy(runs_of(b->second.buffer),") != 2 or "std::vector<VkBufferCopy>& r = cap_runs[buf];" not in sync:
         raise SystemExit("the captured-page path does not use the helper")
     fixture = r'''
 #include <algorithm>

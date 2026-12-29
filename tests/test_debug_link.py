@@ -28,7 +28,7 @@ from pathlib import Path
 RUN_ALL_ARGS = ["--cc", "gcc"]
 
 ROOT = Path(__file__).resolve().parents[1]
-CUT = ("static uint64_t oot_singleton(", "static int64_t oot_gd_lookup(", "static uint64_t oot_gd_bool(", "static int oot_gd_set(",
+CUT = ("uint64_t oot_singleton(", "static int64_t oot_gd_lookup(", "static uint64_t oot_gd_bool(", "static int oot_gd_set(",
        "static void oot_link_say(", "static char oot_flag_state(", "static int oot_flag_set(", "static int oot_start_event(",
        "static void oot_link_tick(")
 
@@ -53,6 +53,7 @@ def main():
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
     host = (ROOT / "host/hos_main.c").read_text(encoding="utf-8")
+    survivors = (ROOT / "host/survivors.h").read_text(encoding="utf-8")
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
     link = (ROOT / "gpu/vk/oot_debug_link.h").read_text(encoding="utf-8")
 
@@ -76,9 +77,10 @@ def main():
 
     constants = "enum { HOS_OPT_DEBUG_ASK = 115, HOS_OPT_DEBUG_TEXT, HOS_OPT_DEBUG_SAID, HOS_OPT_AMIIBO_ASK, HOS_OPT_AMIIBO_SAID };\n"
     check(constants.strip() in api, "gpu/vk/vk_api.h: the option ids 115 to 119")
+    check('#include "survivors.h"' in host, "host/hos_main.c does not take survivors.h, which has OOT_EVENTMGR_SLOT")
     for name in ("OOT_GAMEDATA_SLOT", "OOT_EVENTMGR_SLOT", "OOT_EVENT_ARG_SIZE"):
-        found = re.findall(r"^#define %s\s+0x[0-9a-fA-F]+ULL" % name, host, re.M)
-        check(len(found) == 1, "host/hos_main.c: " + name)
+        found = re.findall(r"^#define %s\s+0x[0-9a-fA-F]+ULL" % name, host + survivors, re.M)
+        check(len(found) == 1, "host/hos_main.c and host/survivors.h: " + name)
         constants += found[0] + "\n"
     functions = "\n".join(block(host, marker) for marker in CUT)
     source = (ROOT / "tests/debug_link_test.c").read_text(encoding="utf-8")

@@ -77,6 +77,10 @@ MUTATIONS = [
     ("the lock let go while a release waits", "gate", "picks",
      "if (!stage_unlocked() || !draw_once.may_let_go()) return codes_of(s);", "if (!stage_unlocked()) return codes_of(s);"),
     ("RX_VK_STAGE_CODE_UNLOCKED=0", "unlocked", "env", "RX_VK_STAGE_CODE_UNLOCKED", "0"),
+    ("a Survivors level's cull program takes the game's key", "survivors", "picks",
+     "compute ? survivors_cull_key(stage_code[5]->key)", "compute ? stage_code[5]->key"),
+    ("a Survivors level's moss takes the game's key", "survivors", "picks",
+     "survivors_moss_key(mesh_key(task, *mesh, fsc, prim, color_types))", "mesh_key(task, *mesh, fsc, prim, color_types)"),
 ]
 
 
@@ -114,7 +118,8 @@ def cut(shader):
                        section(shader, "std::unordered_map<uint64_t, std::vector<std::unique_ptr<Program>>> programs;",
                                "const Shader::Profile& profile()"),
                        section(shader, "const std::vector<Code>& codes_of(", "std::atomic<int64_t> st_translated")])
-    picks = "\n".join([section(shader, "struct MeshStages {", "const Program* mesh_program_for("),
+    picks = "\n".join([section(shader, "constexpr uint64_t kMossKeys[2]", "// leaf length 0.115 m"),
+                       section(shader, "struct MeshStages {", "const Program* mesh_program_for("),
                        section(shader, "std::string program_code_keys(const NvnState& s) {", "/// The last answer for this serial"),
                        section(shader, "std::atomic<int64_t> st_pick_lock_ns", "void program_wait(")])
     return types, picks
@@ -146,7 +151,8 @@ def build(cxx, tmp, name, types, picks):
     (d / "stage_lazy_types.inc").write_text(types, encoding="utf-8")
     (d / "stage_lazy_picks.inc").write_text(picks, encoding="utf-8")
     exe = d / "stage-code-lazy.exe"
-    r = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-pthread",
+    r = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                        "-Wno-missing-field-initializers", "-pthread",
                         "-I" + str(d), "-I" + str(VK), str(ROOT / "tests/test_stage_code_lazy.cpp"), "-o", str(exe)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
@@ -178,7 +184,7 @@ def main():
                 raise SystemExit("FAIL transcript with %s, not as before:\n%s\nbefore:\n%s" % (env or "the defaults", r.stdout,
                                                                                                before.stdout))
             print("PASS transcript with %s: the picks as before (%d)" % (env or "the defaults", len(before.stdout.splitlines()) - 1))
-        for s in ("found", "reread", "unlocked", "gate"):
+        for s in ("found", "reread", "unlocked", "gate", "survivors"):
             r = run(exe, s)
             if r.returncode:
                 raise SystemExit("FAIL %s:\n%s" % (s, r.stdout))

@@ -140,8 +140,9 @@ static void *VirtualAlloc(void *p, SIZE_T n, unsigned type, unsigned protect) {
 static int imported_now;
 int rx_guest_imported(uint64_t lo, uint64_t hi) { discard_seen(lo, hi); return imported_now; }
 
-#ifdef FIXTURE_POSIX   /* (as built for Linux) */
 #undef _WIN32
+#ifndef FIXTURE_POSIX   /* (as built for Windows, on Linux too) */
+#define _WIN32 1
 #endif
 @@PRODUCTION@@
 

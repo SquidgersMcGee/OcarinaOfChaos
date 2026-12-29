@@ -9,8 +9,12 @@ capture's picture (bugshot_record) is taken before any of it is drawn, and not o
 (a still: a headless shot, tests/ui_preview.cpp's pictures) draws the same in the same order, with no bake, no capture and no
 start-up screen.
 
+(Triforce, N64 Classic) What shows is asked once a present (showing_now) and drawn by draw_overlays; when menu_tv_layer drew
+the options under the TV already, menu_record records the rest alone. (Survivors) The survivors HUD is under everything and
+the level editor's panels right over it; either alone is enough for a frame.
+
 python -I -B tests/test_fps_overlay_order.py [--cxx g++] [--source path/to/vk_menu.cpp]
-Executes the real menu_record and menu_record_image with recording stubs; no GPU or game data.
+Executes the real showing_now, draw_overlays, menu_record and menu_record_image with recording stubs; no GPU or game data.
 """
 import argparse
 import subprocess
@@ -36,7 +40,10 @@ def main():
     p.add_argument("--source", type=Path, default=ROOT / "gpu/vk/vk_menu.cpp")
     a = p.parse_args()
     src = a.source.read_text(encoding="utf-8")
-    fn = block(src, "void menu_record(") + "\n" + block(src, "void menu_record_image(")
+    tv = src.index("bool tv_drawn = false;")
+    fn = "\n".join((block(src, "struct Showing {") + ";", block(src, "Showing showing_now() {"),
+                    block(src, "void draw_overlays(uint32_t w, uint32_t h, const Showing& s, ImDrawList* under) {"),
+                    src[tv:src.index("} // namespace", tv)], block(src, "void menu_record("), block(src, "void menu_record_image(")))
     fixture = r'''#include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -61,11 +68,23 @@ bool can_draw = true;
 float ease_step = 0;
 bool ease_live = false;   // (menu_record's frames step the easing; a still, menu_record_image, is drawn settled)
 int64_t prof_now() { return 1000; }
+struct ImDrawList {};
+struct ImFont {};
+ImDrawList background, foreground;
+ImFont font;
+namespace ImGui {
+ImDrawList* GetBackgroundDrawList() { return &background; }
+ImDrawList* GetForegroundDrawList() { return &foreground; }
+ImFont* GetFont() { return &font; }
+}
 namespace ui {
-struct Ctx {};
+struct Ctx { ImDrawList* d = nullptr; struct { ImFont *number = nullptr, *strong = nullptr; } f; };
 bool begin(uint32_t, uint32_t) { calls += "b"; return can_draw; }
 void idle() { calls += "i"; }
 void record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h) { CHECK(cmd == 1 && index == 2 && w == 640 && h == 360); calls += "r"; }
+void record_rest(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h) {   // (what is left once the TV took the options: "T")
+    CHECK(cmd == 1 && index == 2 && w == 640 && h == 360); calls += "T";
+}
 void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h) {   // (a still's: "R")
     CHECK(cmd == 1 && image == 3 && view == 4 && w == 640 && h == 360); calls += "R";
 }
@@ -84,6 +103,7 @@ void draw_menu(ui::Ctx&, bool perf_under) { calls += perf_under ? "M" : "m"; }  
 void draw_fps(ui::Ctx&, bool under_banner) { calls += under_banner ? "F" : "f"; }
 void draw_perf(ui::Ctx&) { calls += "P"; }
 void draw_game_tab(ui::Ctx&) { calls += "g"; }
+bool mods_title_fading() { return false; }
 bool mods_list_fresh() { return false; }   // ((Triforce) no game list with the Mods entry under it here)
 int page = 0;                              // ((Triforce) the menu's page: not the Mods entry's (kModsRowPage) here
 constexpr int kModsRowPage = 9;
@@ -93,6 +113,20 @@ int ach_notice = -1;                       // ((Triforce) no achievement earned 
 int64_t ach_notice_at = 0;
 constexpr int64_t kAchNoticeMs = 4000;
 void draw_ach_notice(ui::Ctx&) { calls += "a"; }
+bool options_under_tv = false;
+bool radial = false, bench = false, editor = false, survivors = false;   // (what else can show: none until the cases below)
+bool radial_overlay_shown() { return radial; }
+void radial_overlay_draw(ui::Ctx&) { calls += "o"; }
+struct MkwVkBench {} overlay_bench;
+bool bench_now(MkwVkBench*) { return bench; }
+void draw_bench(ui::Ctx&, const MkwVkBench&) { calls += "h"; }
+struct MkwVkSurvivors {} overlay_survivors;
+struct Host { int (*survivors_hud)(MkwVkSurvivors*); } host_table{[](MkwVkSurvivors*) { return (int)survivors; }}, *host = &host_table;
+bool portal_told = false;
+void survivors_portal_send(bool on) { portal_told = on; }
+bool survivors_editor_take() { return editor; }
+void draw_survivors(ImDrawList* d, uint32_t, uint32_t, const MkwVkSurvivors&, ImFont*, ui::Ctx&) { CHECK(d == &background); calls += "v"; }
+void draw_survivors_editor(ImDrawList* d, uint32_t, uint32_t, ImFont*) { CHECK(d == &foreground); if (editor) calls += "e"; }
 ''' + fn + r'''
 int main() {
     for (bool startup : {false, true}) for (int fps : {0, 1, 2}) for (bool menu : {false, true}) for (bool can : {true, false}) {
@@ -152,6 +186,42 @@ int main() {
         CHECK(calls == want + "dR");
     }
     game_options_ns = 0, embed_since = 0;
+    // each of the others alone is enough for a frame, in its place; all of them at once in order
+    opts.show_fps = 0, open_now = false, startup_on = false, can_draw = true;
+    const auto recorded = [] { calls.clear(); menu_record(1, 2, 640, 360); return calls; };
+    survivors = true;
+    CHECK(recorded() == "Bbvpdr" && portal_told);
+    survivors = false, editor = true;
+    CHECK(recorded() == "Bbepdr" && !portal_told);
+    editor = false, radial = true;
+    CHECK(recorded() == "Bbpodr");
+    radial = false, ach_notice = 0, ach_notice_at = 1000;
+    CHECK(recorded() == "Bbpadr");
+    ach_notice = -1, bench = true;
+    CHECK(recorded() == "Bbphdr");
+    bench = false, notice_text[0] = 'x', notice_until = 2000;
+    CHECK(recorded() == "Bbpndr");
+    survivors = editor = radial = bench = true, ach_notice = 0, opts.show_fps = 1;
+    CHECK(recorded() == "Bbvepfnoahdr");
+    open_now = true;       // (the options open: the notice and the radial menus wait)
+    CHECK(recorded() == "BbvepmFahdr");
+    open_now = false, startup_on = true;   // (the start-up screen: no survivors HUD, notice, radial menu or counter over it)
+    CHECK(recorded() == "bepshdr" && !portal_told);
+    startup_on = false, calls.clear();
+    menu_record_image(1, 3, 4, 640, 360);
+    CHECK(calls == "bfnahdR");
+    survivors = editor = radial = bench = false, ach_notice = -1, notice_text[0] = 0, opts.show_fps = 0;
+    CHECK(recorded() == "Bi");
+    // N64 Classic's TV took the options this present: the rest alone, once; the next present draws them again
+    tv_drawn = tv_layer = true;
+    CHECK(recorded() == "BdT" && options_under_tv && !tv_drawn);
+    CHECK(recorded() == "Bi" && !options_under_tv);
+    tv_drawn = true, tv_layer = false;   // (no layer made: they are over the window, the mouse not through the TV's curve)
+    CHECK(recorded() == "BdT" && !options_under_tv);
+    // what menu_tv_layer asked and did not draw: its answer taken, once
+    tv_asked = true, tv_showing = Showing{}, tv_showing.fps = true;
+    CHECK(recorded() == "Bbpfdr" && !tv_asked);
+    CHECK(recorded() == "Bi");
     std::printf("PASS: one ImGui frame and recording for whatever shows, in order, nothing while nothing shows (a still's too)\n");
 }
 '''

@@ -83,6 +83,7 @@ void write_png(const char*, const uint8_t* bytes, uint32_t w, uint32_t h) {
     ++pngs;
 }
 /* COLLECT */
+template <class F> auto gpu_timed(const char*, F f) { return f(); }
 void read_log_after_fence() {
     struct { VkDevice device{}; } dev;
     struct { VkFence done{}; } f;

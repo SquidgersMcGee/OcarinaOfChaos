@@ -32,6 +32,27 @@ def fields(text, start, end):
     return out
 
 
+def module(text, contraction=True):
+    """A header's SPIR-V as its header words and its instructions; contraction: with its NoContraction decorations"""
+    words = [int(w, 16) for w in re.findall(r"0x[0-9a-f]{8}", text)]
+    out, i = [words[:5]], 5
+    while i < len(words):
+        n = max(words[i] >> 16, 1)
+        if contraction or words[i] != 0x00030047 or words[i + 2] != 42:   # (OpDecorate <id> NoContraction)
+            out.append(words[i:i + n])
+        i += n
+    return out
+
+
+def same_module(made, header):
+    """The same SPIR-V; from two versions of glslang ("// 1116.6.0"), but for NoContraction, which 16.2 leaves off loads that
+    16.6 decorates"""
+    if module(made) == module(header):
+        return True
+    version = lambda t: re.search(r"// (\d+\.\d+\.\d+)", t).group(1)
+    return version(made) != version(header) and module(made, False) == module(header, False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="g++")
@@ -81,8 +102,7 @@ def main():
                 define = ["-DHDR"] if hdr else []
                 subprocess.run([glslang, "-V", "--target-env", "vulkan1.3"] + define + ["--vn", var, "-o", str(out),
                                 str(SHADERS / src)], check=True, capture_output=True)
-                words = lambda t: re.findall(r"0x[0-9a-f]{8}", t)
-                if words(out.read_text()) != words((SHADERS / out.name).read_text()):
+                if not same_module(out.read_text(), (SHADERS / out.name).read_text()):
                     raise SystemExit("shaders/%s is not made from %s as it is now (glslangValidator -V --target-env vulkan1.3 "
                                      "%s--vn %s -o %s %s)" % (out.name, src, "-DHDR " if hdr else "", var, out.name, src))
         else:

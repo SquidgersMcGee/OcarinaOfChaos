@@ -17,7 +17,7 @@ growth alone, RX_VK_TEX_COMMIT_GROWTH=1): with neither, nothing changes.
   it is asked only while less is free than the reserve or commit_low's line, and added to the free commit and the limit;
   RX_VK_TEX_COMMIT_GROWTH=0 never asks, =1 asks under commit_low's line without a reserve, and not with that line off;
 - page_file_growth compiled against Windows and run on this PC (NtQuerySystemInformation and the drives' free space, no
-  network): it answers, and a second ask within the second gives the same answer without asking again;
+  network): it answers, and a second ask within the second gives the same answer without asking again (Linux: 0);
 - texture_frame's cut, cut out and run against stand-ins: no reserve, no look at the commit; the reserve free, nothing
   cut; short of it, the budget and the rules' budget held to what the textures hold less the shortfall, 1 GB at least,
   a lower budget kept; Linux (commit not known) nothing; the "commit limit near" line on a change and every 600 presents;
@@ -111,7 +111,7 @@ int main() {
     // ---- commit_low's line, as tex_pressure::commit_low has it ----
     CHECK(low_line(0, -1) == 0 && low_line(32 * GB, 0) == 0);
     CHECK(low_line(32 * GB, -1) == 4096 * MB && low_line(64 * GB, -1) == 64 * GB / 10 && low_line(32 * GB, 6000) == 6000 * MB);
-    for (uint64_t limit : {0ull, 8 * GB, 16 * GB, 40 * GB, 41 * GB, 64 * GB, 128 * GB})
+    for (uint64_t limit : {uint64_t(0), 8 * GB, 16 * GB, 40 * GB, 41 * GB, 64 * GB, 128 * GB})
         for (int64_t want : {-1ll, 0ll, 1ll, 3000ll, 4096ll, 9000ll})
             for (uint64_t avail = 0; avail <= 20 * GB; avail += 256 * MB) {
                 const uint64_t low = low_line(limit, want);
@@ -206,7 +206,9 @@ int main() {
 '''
 
 NOW = r'''
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -214,6 +216,12 @@ NOW = r'''
 #include <string>
 #include <vector>
 #include "commit_room.h"
+#ifndef _WIN32   // (Linux: what commit_now's Windows part takes from windows.h)
+#define _WIN32 1
+#define TRUE 1
+typedef int BOOL;
+typedef struct { uint32_t dwLength; uint64_t ullTotalPageFile, ullAvailPageFile; } MEMORYSTATUSEX, *LPMEMORYSTATUSEX;
+#endif
 static int fails = 0;
 #define CHECK(x) do { if (!(x)) { std::printf("FAIL:%d %s\n", __LINE__, #x); fails++; } } while (0)
 static const uint64_t MB = 1ull << 20, GB = 1ull << 30;
@@ -272,7 +280,9 @@ NOW_CASES = [
 ]
 
 REAL = r'''
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <chrono>
 #include <cstdio>
 #include <vector>
@@ -287,6 +297,9 @@ int main() {
     const double first_ms = std::chrono::duration<double, std::milli>(t1 - t0).count(), again_ms = std::chrono::duration<double, std::milli>(t2 - t1).count();
     std::printf("page files' room to grow on this PC: %llu MB (asked in %.3f ms, again in %.4f ms)\n", (unsigned long long)(g >> 20), first_ms, again_ms);
     if (again != g) { std::printf("FAIL: a second ask within the second gave another answer\n"); return 1; }
+#ifndef _WIN32
+    if (g) { std::printf("FAIL: page files' room to grow off Windows\n"); return 1; }
+#endif
     if (g > (1ull << 50)) { std::printf("FAIL: an answer past any drive\n"); return 1; }
     std::printf("PASS real\n");
     return 0;

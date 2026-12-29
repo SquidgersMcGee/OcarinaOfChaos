@@ -50,7 +50,7 @@ static void saved_reads_back_the_same(const char *dir) {
     CHECK(b.tokens == 1234 && b.medallions[0] == 3 && b.medallions[5] == 7 && b.upgrades[0][0] == 1 && b.upgrades[0][63] == 3,
           "tokens, medallions or upgrades differ after a save");
     CHECK(b.levels_open == 0x13 && b.beaten[0] == 0x5 && b.beaten[5] == 0xf && b.characters == 0x21, "levels, wins or characters differ after a save");
-    CHECK(file_has(dir, "survivors_progress.ini", "medallion.forest=3") && file_has(dir, "survivors_progress.ini", "beaten.well=15"),
+    CHECK(file_has(dir, "survivors_progress.ini", "medallion.forest=3") && file_has(dir, "survivors_progress.ini", "beaten.hyrulefield=15"),
           "the file is not written with named keys");
 }
 

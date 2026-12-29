@@ -458,7 +458,8 @@ def main():
     art = function(imgui, "void art_thread() {")
     check('"UI/Layout2Archive/Title.Product.100.Nin_Ounce_NVN2.bntx.zs"' in art and "game_tex::make_title_skin(std::move(bytes), skin_)" in art,
           "the title list's textures are not read")
-    check(art.index("make_skin(") < art.index("make_title_skin(") and "art_state.store(ok || title ? 2 : 4" in art,
+    check(art.index("make_skin(") < art.index("make_title_skin(") < art.index("UI/Tex/Icon/") and "art_state.store(ok || title || got ? 2 : 4" in art
+          and "skin_.images.push_back(std::move(e)), got++;" in art and art.count("skin_.images.clear()") == 1,
           "the title's textures are not read after the menu's, or one set missing throws the other away")
     skin = function(tex, "inline bool make_title_skin(")
     for name in ("CtrlGuideBG_00", "CtrlGuideBGGrd_00", "DecideNoise_01", "TitleBtnDeco_00", "TitleBtnDecoGlow_00"):

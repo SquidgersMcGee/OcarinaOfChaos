@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 CTL = ROOT / "scripts" / "triforce_ctl.py"
@@ -313,7 +314,7 @@ class TriforceCtl(unittest.TestCase):
             import triforce_ctl
         finally:
             sys.path.pop(0)
-        waits = []
+        waits, events, clock = [], [], [1000.0]
 
         class Fake(triforce_ctl.Bridge):
             def __init__(self):
@@ -324,13 +325,21 @@ class TriforceCtl(unittest.TestCase):
 
             def line(self, timeout):
                 waits.append(timeout)
+                if events:
+                    clock[0] += events.pop()
+                    return {"event": "log"}
                 return {"id": self.sent["id"], "ok": True}
 
         b = Fake()
-        b.request("stick", stick="L", x=0, y=1, frames=36000)
-        b.request("status")
-        b.request("press", timeout=5, buttons="A")
-        self.assertEqual(waits, [3610, 70, 15])
+        with mock.patch.object(triforce_ctl.time, "monotonic", lambda: clock[0]):
+            b.request("stick", stick="L", x=0, y=1, frames=36000)
+            b.request("status")
+            b.request("press", timeout=5, buttons="A")
+            self.assertEqual(waits, [3610, 70, 15])
+            del waits[:]
+            events.append(20)   # (seconds an event line took to come: the wait goes on, not anew)
+            b.request("status")
+            self.assertEqual(waits, [70, 50])
 
     def test_shot(self):
         r = ctl("shot", "out.png", env=self.env, check=0)

@@ -36,7 +36,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
-SCENARIOS = ["read", "second", "worker", "release", "choose", "taken"]
+SCENARIOS = ["read", "second", "worker", "release", "choose", "taken", "survivors"]
 
 
 def block(text, marker):
@@ -72,6 +72,8 @@ MUTATIONS = [
      "bool may_let_go() const { return true; }"),
     ("a read whose records were taken meanwhile keeps its variants", "taken", "functions", "if (listed || variants.empty()) {",
      "if (true) {"),
+    ("a Survivors level's own program is looked for in the cache", "survivors", "functions",
+     "if (!disk_on || probe_names(key) || survivors_moss(key)) return;", "if (!disk_on || probe_names(key)) return;"),
 ]
 
 
@@ -131,7 +133,8 @@ def build(cxx, tmp, name, functions, header=None):
     if header is not None:
         (d / "program_read_once.h").write_text(header, encoding="utf-8")
     exe = d / "read-once.exe"
-    r = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-pthread", "-I" + str(d), "-I" + str(VK),
+    r = subprocess.run([cxx, "-std=c++20", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
+                        "-pthread", "-I" + str(d), "-I" + str(VK),
                         str(ROOT / "tests/test_program_read_once.cpp"), "-o", str(exe)],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode:
@@ -152,8 +155,9 @@ def main():
     args = parser.parse_args()
     shader = (VK / "vk_shader.cpp").read_text(encoding="utf-8")
     check_source(shader)
-    functions = "\n".join(block(shader, head) for head in ("void readahead_choose_locked() {", "bool readahead_take(",
-                                                              "void program_cache_load("))
+    survivors = shader[shader.index("constexpr uint64_t kMossKeys[2]"):shader.index("bool survivors_on() {")]
+    functions = survivors + "\n".join(block(shader, head) for head in ("void readahead_choose_locked() {", "bool readahead_take(",
+                                                                          "void program_cache_load("))
     header = (VK / "program_read_once.h").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="program-read-once-") as tmp:
         exe = build(args.cxx, tmp, "as-is", functions)

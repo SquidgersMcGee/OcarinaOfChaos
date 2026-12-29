@@ -147,6 +147,27 @@ def function(text, head):
     return text[at:text.index("\n}\n", at)]
 
 
+def raw_tokens(dump):
+    """clang's -dump-raw-tokens as (kind, text, at a line's start), without comments and blanks. Older clangs print a token's
+    newlines as they are, its text then on several lines, and its flags before its place"""
+    out, record = [], []
+    for line in dump.replace("\r\n", "\n").split("\n"):
+        if not record and not re.match(r"\w+ +'", line):
+            continue   # (the rest of a flag, UnClean, that names a token with a line's end escaped in it)
+        record.append(line)
+        if "Loc=<" not in line:
+            continue
+        token, record = "\n".join(record), []
+        kind = token.split(None, 1)[0]
+        head = re.sub(r" \[UnClean='.*?'\]\s*$", "", token[:token.rindex("Loc=<")], flags=re.S)
+        end = head.rindex("'")
+        text = token[token.index("'") + 1:end]
+        if kind == "comment" or kind == "unknown" and not re.sub(r"\\[nrt]", "", text).strip():
+            continue
+        out.append((kind, text, "[StartOfLine]" in token[end:]))
+    return out
+
+
 # ---- the stamp, on authored files ----
 
 SHADER = """// A note on the file.
@@ -433,6 +454,19 @@ class StampTests(unittest.TestCase):
 
 
 class TranslatorFilesTests(unittest.TestCase):
+    def test_raw_tokens_of_both_clang_formats(self):
+        older = ("semi ';'\t\tLoc=<a.cpp:1:6>\nunknown '\n\n    '\t\tLoc=<a.cpp:1:7>\ncomment '/* it's\n two */'\t [StartOfLine]\tLoc=<a.cpp:3:5>\n"
+                 "raw_identifier 'requires'\t [StartOfLine]\tLoc=<a.cpp:5:5>\nchar_constant ''c''\t\tLoc=<a.cpp:5:14>\n"
+                 "raw_identifier 'ab'\t [UnClean='a\\\nb']\tLoc=<a.cpp:5:18>\nsemi ';'\t\tLoc=<a.cpp:6:2>\n")
+        newer = ("semi             ';'            Loc=<a.cpp:1:6>\nunknown          '\\n\\n    '     Loc=<a.cpp:1:7>\n"
+                 "comment          '/* it's\\n two */'   Loc=<a.cpp:3:5>     [StartOfLine]\n"
+                 "raw_identifier   'requires'     Loc=<a.cpp:5:5>     [StartOfLine]\nchar_constant    ''c''          Loc=<a.cpp:5:14>\n"
+                 "raw_identifier   'ab'           Loc=<a.cpp:5:18>     [UnClean='a\\\nb']\nsemi             ';'            Loc=<a.cpp:6:2>\n")
+        tokens = [("semi", ";", False), ("raw_identifier", "requires", True), ("char_constant", "'c'", False),
+                  ("raw_identifier", "ab", False), ("semi", ";", False)]
+        self.assertEqual(raw_tokens(older), tokens)
+        self.assertEqual(raw_tokens(newer), tokens)
+
     def test_every_translator_file_lexes_as_before(self):
         """translation_text leaves every token of every C and C++ file of the translator where it was (clang's raw lexer)"""
         clang = shutil.which("clang++") or shutil.which("clang")
@@ -461,17 +495,7 @@ class TranslatorFilesTests(unittest.TestCase):
                 path.write_bytes("\n".join(texts).encode("utf-8"))
                 r = subprocess.run([clang, "-Xclang", "-dump-raw-tokens", "-fsyntax-only", "-x", "c++", "-std=c++20", str(path)],
                                    capture_output=True)
-                out = []
-                for line in r.stderr.decode("utf-8", "replace").splitlines():
-                    kind, _, rest = line.partition(" ")
-                    at = rest.rfind("Loc=<")
-                    if at < 0 or kind == "comment":
-                        continue
-                    text = rest[rest.find("'") + 1:at].rstrip()[:-1]
-                    if kind == "unknown" and not text.replace("\\n", "").replace("\\t", "").strip():
-                        continue
-                    out.append((kind, text, "[StartOfLine]" in rest[at:]))
-                return out
+                return raw_tokens(r.stderr.decode("utf-8", "replace"))
             a, b = tokens(before, "before.cpp"), tokens(after, "after.cpp")
         self.assertGreater(len(a), 100000, "the lexer read too little: is this clang?")
         if a != b:
@@ -512,6 +536,10 @@ ALLOWED = {
     "module_made_here": "(Triforce, 12-03, prepare_modules.h) whether make_module made a module on this thread, which the "
                         "translation's check that every stage has its module asks: a module is made or not, the translation "
                         "and its record the same",
+    "survivors_moss_list_on": "(Survivors) whether the renderer has the larger moss list's buffer, which survivors_on asks for a "
+                              "pick's key alone: the programs made for it have keys of their own (survivors_cull_key), their "
+                              "SPIR-V is changed by that key, and no record holds one (survivors_moss, in program_cache_save and "
+                              "program_cache_load: test_survivors_programs_have_no_record)",
     "st_modules_left_out": "(Triforce, 12-03, prepare_modules.h) a count for the log: the stages the pass made no module for",
 }
 # (what a marked part may not name: Eden, the translation's thread state and entry points, a record's fields being set)
@@ -521,8 +549,8 @@ DENIED = [r"\bShader::", r"\busing\s+namespace\b", r"\bEnv\b",
           r"host_info|EmitSPIRV|TranslateProgram|still_valid|answers_hash|graphics_key|mesh_key|code_key)\s*\(",
           r"(?:\.|->)(?:answers|questions|workgroup|shared_memory|info|c1|nvn_stage|vk_stage|key|variant|compute|mesh|fallback|"
           r"fallback_task|stages)\s*(?:=[^=]|\+=|\.push_back|\.emplace_back|\.clear|\.resize)"]
-FIRSTS = ["spirv_crc32", "DiskRecord", "disk_init", "ra_mu", "program_cache_load_some"]
-HOST_CALLS = {"gpu_read", "gpu_guest", "gpu_ptr", "guest_base", "guest_size", "depth_minus_w"}
+FIRSTS = ["survivors_moss_list_on", "DiskRecord", "disk_init", "ra_mu", "program_cache_load_some"]
+HOST_CALLS = {"survivors_playing", "gpu_read", "gpu_guest", "gpu_ptr", "guest_base", "guest_size", "depth_minus_w"}
 # (vk_bank.cpp's marked parts, by the first name each defines: the samplers' generation moved for the texture LOD bias, which only
 # vk_draw.cpp's sampler_for reads)
 BANK_FIRSTS = ["sampler_bias_changed"]
@@ -789,6 +817,19 @@ class RuleTests(unittest.TestCase):
                      "const Program* program_pick(", "bool still_valid(", "uint64_t graphics_key(", "uint64_t answers_hash("):
             self.assertIn(head, self.stamped, head + " is not in the translation stamp")
 
+    def test_survivors_programs_have_no_record(self):
+        for head in ("void program_cache_save(const Program& p,", "void program_cache_load(uint64_t key,"):
+            self.assertRegex(function(self.shader, head), r"\n    if \(!disk_on \|\|[^\n]*\|\| survivors_moss\((?:p\.)?key\)\) return;\n")
+        stamp = NS["strip_comments"](self.stamped.encode())[0].decode()
+        self.assertEqual(re.findall(r"[^\n]*\bsurvivors_moss_list_on\b[^\n]*", stamp),
+                         ["bool survivors_on() { return host->survivors_playing && host->survivors_playing() && survivors_moss_list_on(); }"])
+        users = {re.search(r"(\w+)\(", part).group(1) for part, _ in top_level_parts(self.shader)
+                 if re.search(r"\b(?:survivors_on\(|host->survivors_playing\b)", part)}
+        self.assertEqual(users, {"survivors_on", "survivors_cull_key", "survivors_cull_stale", "survivors_moss_key"})
+        for patch in ("patch_cull(", "patch_blade(", "patch_task(", "survivors_moss_leaves(mspirv"):
+            at = stamp.index(patch)
+            self.assertRegex(stamp[:at], r"if \((?:survivors_moss_list::)?survivors_(?:cull|blade|moss)\(p\.key\)[^\n]*\n?[^\n]*$", patch)
+
     def test_vk_api_is_not_read_by_the_translator(self):
         stripped = NS["strip_comments"]((VK / "vk_api.h").read_bytes().replace(b"\r\n", b"\n"))[0].decode()
         api = blank_literals(stripped)
@@ -803,7 +844,9 @@ class RuleTests(unittest.TestCase):
         for body in re.findall(r"\benum\b[^{;]*\{([^}]*)\}", api):
             names |= {m.group(1) for m in (re.match(r"\s*(\w+)", item) for item in body.split(",")) if m}
         names |= set(re.findall(r"^\s*#\s*define\s+(\w+)", api, re.M))
-        top = re.sub(r"\bstruct\s+(\w+)\s*\{[^{}]*\}", r"struct \1", re.sub(r"\benum\b[^{;]*\{[^}]*\}", "enum", api))
+        top, structs = re.sub(r"\benum\b[^{;]*\{[^}]*\}", "enum", api), 1
+        while structs:   # (the innermost first: a struct may have arrays of unnamed ones)
+            top, structs = re.subn(r"\bstruct\b(\s+\w+)?\s*\{[^{}]*\}", r"struct\1", top)
         names |= set(re.findall(r"\b\w+\b", top)) - {
             "pragma", "once", "include", "ifdef", "ifndef", "endif", "else", "define", "extern", "enum", "typedef", "struct",
             "const", "__cplusplus", "_WIN32", "__declspec", "dllexport", "__attribute__", "visibility", "host", "stdint", "h",

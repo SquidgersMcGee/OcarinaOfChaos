@@ -68,13 +68,19 @@ static void hos_log(const char *fmt, ...) {
 static int said(const char *text) { return strstr(logged, text) != NULL; }
 
 /* ((Survivors) host/oot_autoload.c's press-through for the Survivors tab: nothing pressed here (no Survivors tab is asked) */
-static int autoloads, hub_loads, level_live, starts, start_choice;
+static int autoloads, hub_loads, level_live, starts, start_choice, wins, auto_level = -1;
 static int64_t now_ns;
 void hos_oot_autoload_survivors(void) { autoloads++; }
 int64_t hos_now_ns(void) { return now_ns; }
 int survivors_level_live(void) { return level_live; }
 int survivors_level_start(const char *base, int choice) { (void)base; starts++, start_choice = choice; return 1; }
 void survivors_level_end(void) {}
+void survivors_level_won(void) { wins++; }
+int survivors_ai_autostart(void) {   /* (a scripted test's level, told once) */
+    const int level = auto_level;
+    auto_level = -1;
+    return level;
+}
 volatile int survivors_hub_live;
 void survivors_hub_load(void) { hub_loads++; }
 volatile int survivors_run_gen;
@@ -197,7 +203,11 @@ int main(int argc, char **argv) {
         now_ns = 165 * S, hos_save_files_frame();
         CHECK(starts == 4 && said("survivors: chamber: dropped (won): the run started again"));
         now_ns = 166 * S, survivors_chamber_ask(0, "menu"), hos_save_files_frame();
-        CHECK(starts == 5);
+        CHECK(starts == 5 && wins == 2);   /* (each "won" keeps the level's win, the dropped one's too) */
+        auto_level = 4, hos_save_files_frame();   /* (a level a scripted test names starts as one chosen at the tab) */
+        CHECK(starts == 6 && start_choice == 4);
+        hos_save_files_frame();
+        CHECK(starts == 6);
     } else if (!strcmp(mode, "second")) {   /* the start that follows the choice: file 2's folder, and the menu told that it is that restart */
         has_save[1] = 1, save_time[1] = 0;
         CHECK(ends(dir, "\\user-2") && !strncmp(dir, base, strlen(base)) && said("file 2 of 3, \"File 2\"") && said("(chosen at the title: the game restarted for it)"));

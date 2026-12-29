@@ -2,10 +2,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "fullscreen_style.h"
 
 typedef void *HWND;
 typedef void *HRAWINPUT;
 typedef unsigned UINT;
+typedef const char *LPCSTR;
+typedef void *HCURSOR;
+typedef void *HINSTANCE;
 typedef int BOOL;
 typedef int32_t LONG;
 typedef uintptr_t WPARAM;
@@ -24,7 +28,8 @@ enum {
     VK_ESCAPE = 0x1b, VK_F11 = 0x7a, VK_RETURN = 0xd, HTCLIENT = 1,
     VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12,
     SC_SCREENSAVE = 0xf140, SCF_ISSECURE = 1, SPI_GETSCREENSAVESECURE = 0x76,
-    SC_CLOSE = 0xf060, SC_MONITORPOWER = 0xf170, SC_MAXIMIZE = 0xf030,
+    WM_SYSKEYUP = 0x105, WM_SETFOCUS = 7, WM_NCCALCSIZE = 0x83, VK_F8 = 0x77, VK_F10 = 0x79,
+    SC_KEYMENU = 0xf100, SC_SIZE = 0xf000, SC_MOVE = 0xf010, SC_RESTORE = 0xf120, SC_CLOSE = 0xf060, SC_MONITORPOWER = 0xf170, SC_MAXIMIZE = 0xf030,
     SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, RID_INPUT = 0x10000003,
     RIM_TYPEMOUSE = 0, MOUSE_MOVE_ABSOLUTE = 1
 };
@@ -38,7 +43,7 @@ typedef struct {
 #define CHECK(name, condition) do { if (!(condition)) { \
     fprintf(stderr, "FAIL: %s (line %d)\n", name, __LINE__); exit(1); } } while (0)
 static HWND game = (HWND)(uintptr_t)1, foreground;
-static int renderer, fullscreen, mouse_captured;
+static int renderer, fullscreen, framed_fullscreen, mouse_captured, cursor_hidden, esc_had_capture;
 static volatile LONG mouse_dx, mouse_dy;
 static int iconic, query_ok, query_writes, policy_secure, query_calls, forwarded, cases;
 static UINT forwarded_msg;
@@ -81,6 +86,10 @@ static UINT GetRawInputData(HRAWINPUT h, UINT command, void *data, UINT *size, U
 static LONG InterlockedExchangeAdd(volatile LONG *target, LONG value) {
     (void)target; (void)value; unexpected(); return 0;
 }
+static LONG InterlockedOr(volatile LONG *target, LONG value) { (void)target; (void)value; unexpected(); return 0; }
+static int ShowCursor(BOOL show) { (void)show; unexpected(); return 0; }
+#define IDC_ARROW ((LPCSTR)(uintptr_t)32512)
+static HCURSOR LoadCursor(HINSTANCE from, LPCSTR name) { (void)from; (void)name; unexpected(); return NULL; }
 static void mouse_capture(HWND w, int on) { (void)w; (void)on; unexpected(); }
 static void set_fullscreen(HWND w, int on) { (void)w; (void)on; unexpected(); }
 static BOOL SetWindowPos(HWND w, HWND after, int x, int y, int width, int height, UINT flags) {
@@ -104,7 +113,7 @@ enum {
 };
 typedef struct { UINT cbSize; UINT dwFlags; HWND hwndTrack; UINT dwHoverTime; } TRACKMOUSEEVENT;
 #define GET_WHEEL_DELTA_WPARAM(v) ((short)HIWORD(v))
-static volatile LONG ptr_x, ptr_y, ptr_w, ptr_h, ptr_in, ptr_wheel;
+static volatile LONG ptr_x, ptr_y, ptr_w, ptr_h, ptr_in, ptr_pressed, ptr_wheel;
 static int menu_open;
 static BOOL TrackMouseEvent(TRACKMOUSEEVENT *t) { (void)t; unexpected(); return FALSE; }
 static HWND GetCapture(void) { unexpected(); return NULL; }
@@ -124,6 +133,12 @@ static LONG64 InterlockedCompareExchange64(volatile LONG64 *target, LONG64 value
     return was;
 }
 static int64_t hos_now_ns(void) { return 0; }
+static volatile LONG editor_mouse;   /* ((Survivors) the level editor's mouse: shut here) */
+static int editor_had_capture;
+int hos_survivors_topdown(void) { return 0; }
+void hos_input_clear_toggles(void) { unexpected(); }
+void hos_bug_capture_key(void) { unexpected(); }
+static void gm_mouse_used(void) { unexpected(); }
 static void gm_mouse_moved(HWND w) { (void)w; unexpected(); }
 /* (the timer asks in play too: a cursor shown is left alone) */
 static int gm_cursor_shown(void) { return 1; }
@@ -136,7 +151,7 @@ static void gm_cursor_off(HWND w) { (void)w; unexpected(); }
 /* ACTUAL_WNDPROC */
 
 static void reset(void) {
-    renderer = 1; foreground = game; iconic = 0;
+    renderer = 1; foreground = game; iconic = 0; fullscreen = framed_fullscreen = 0;
     query_ok = 1; query_writes = 1; policy_secure = FALSE;
     query_calls = forwarded = 0;
 }
@@ -146,6 +161,7 @@ static void call(const char *name, UINT msg, WPARAM wp, int handled, int queries
     CHECK(name, result == (handled ? 0 : default_result));
     CHECK("forwarding count", forwarded == !handled);
     CHECK("policy query count", query_calls == queries);
+    CHECK("Esc's note is Esc's alone", !esc_had_capture);
     if (!handled) CHECK("forward original message and parameters",
                         forwarded_msg == msg && forwarded_wp == wp && forwarded_lp == lp);
     cases++;
@@ -178,6 +194,19 @@ int main(void) {
     reset(); call("close command is forwarded", WM_SYSCOMMAND, SC_CLOSE, 0, 0);
     reset(); call("monitor power command is forwarded", WM_SYSCOMMAND, SC_MONITORPOWER, 0, 0);
     reset(); call("maximize command is forwarded", WM_SYSCOMMAND, SC_MAXIMIZE, 0, 0);
+    reset(); call("a lone Alt opens no menu loop", WM_SYSCOMMAND, SC_KEYMENU, 1, 0);
+    static const WPARAM moves[4] = {SC_SIZE, SC_MOVE, SC_MAXIMIZE, SC_RESTORE};
+    for (int i = 0; i < 4; i++) {
+        reset(); fullscreen = framed_fullscreen = 1;
+        call("the framed fullscreen window is not moved or resized", WM_SYSCOMMAND, moves[i], 1, 0);
+        reset(); fullscreen = 1;
+        call("the plain fullscreen window's commands are forwarded", WM_SYSCOMMAND, moves[i], 0, 0);
+    }
+    reset(); fullscreen = framed_fullscreen = iconic = 1;
+    call("a minimized framed window is restored", WM_SYSCOMMAND, SC_RESTORE, 0, 0);
+    reset(); fullscreen = framed_fullscreen = 1; call("the framed window's frame has no area", WM_NCCALCSIZE, 1, 1, 0);
+    reset(); call("a window's frame area is Windows'", WM_NCCALCSIZE, 1, 0, 0);
+    reset(); fullscreen = framed_fullscreen = 1; call("the framed fullscreen window's saver is handled", WM_SYSCOMMAND, SC_SCREENSAVE, 1, 1);
     reset(); call("unknown command is forwarded", WM_SYSCOMMAND, 0xf2e0, 0, 0);
     reset(); call("zero command is forwarded", WM_SYSCOMMAND, 0, 0, 0);
     reset(); call("unrelated message is forwarded", WM_APP + 99, 0xabc, 0, 0);

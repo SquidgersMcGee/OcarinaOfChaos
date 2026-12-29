@@ -119,7 +119,13 @@ def check_source():
     gpu_idle = block(replay, "bool batch_gpu_idle() {")
     if "vkGetSemaphoreCounterValue(dev.device, batch_tl, &done) == VK_SUCCESS && done >= batch_flushed;" not in gpu_idle:
         raise SystemExit("vk_replay.cpp batch_gpu_idle is not the batches' timeline against the last batch flushed")
-    if replay.count("batch_gpu_idle()") != 2 or "FR_VALUE, FR_IDLE, FR_COUNT };" not in replay or \
+    part = block(replay, "void part_submit(const PartSubmit& s) {")
+    in_order(part, ["std::lock_guard lk(dev.present_mu);", "if (batch_on()) {", "barrier_rules::batch_hold(way, !s.signal_value, s.in_submit);",
+                    "if (hold || !pend.cbs.empty()) {", "pend.recs++;", "barrier_rules::batch_flush(way, hold,",
+                    "if (barrier_rules::batch_idle(way, !pend.cbs.empty(), batch_idle_on()) && batch_gpu_idle())",
+                    "flush_reason = FR_IDLE, queue_flush_locked();", "if (!held) {", "vkQueueSubmit2(dev.queue, 1, &si, r.fence);"],
+             "vk_replay.cpp part_submit")
+    if submit.count("batch_gpu_idle()") != 1 or part.count("batch_gpu_idle()") != 1 or replay.count("batch_gpu_idle()") != 3 or "FR_VALUE, FR_IDLE, FR_COUNT };" not in replay or \
             "(long long)(st_reason[FR_IDLE] - r0[FR_IDLE])," not in replay or "value %lld, idle %lld, other %lld" not in replay:
         raise SystemExit("vk_replay.cpp: the idle flush is asked for somewhere else, or not counted in the batched submits' line")
     dev_md = (VK.parent.parent / "docs/development.md").read_text(encoding="utf-8")
@@ -140,7 +146,8 @@ def check_source():
             "pass_carry() = pass(), pass_carry_at = pass_at;" not in take:
         raise SystemExit("vk_draw.cpp pass_carry_take does not keep the open pass and its targets")
     resume = block(draw, "void pass_carry_resume(VkCommandBuffer cmd, bool go) {")
-    in_order(resume, ["if (!go) return;", "pass_resuming = true;", "begin_pass(cmd, pass_carry_at);", "pass_resuming = false;",
+    in_order(resume, ["if (!go) return;", "pass_resuming = true;", "held = pass_carry().depth_noted;",
+                      "begin_pass(cmd, pass_carry_at, held.data(), held.size());", "pass_resuming = false;",
                       "p.sampled = k.sampled, p.sampled_targets = k.sampled_targets, p.written = k.written;"],
              "vk_draw.cpp pass_carry_resume")
     disp = block(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect) {")

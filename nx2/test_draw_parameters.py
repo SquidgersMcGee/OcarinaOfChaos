@@ -24,10 +24,10 @@ def main():
 #include <vector>
 #include <sirit/sirit.h>
 namespace IR { enum Attribute { InstanceId, VertexId, BaseInstance, BaseVertex, DrawID }; }
-std::vector<uint32_t> program(unsigned mask,bool supported) {
+std::vector<uint32_t> program(unsigned mask,bool supported,bool capture) {
     using namespace Sirit;
-    // (EmitContext's own member the block reads: a task program's DrawIndex; off here, as for every vertex program)
-    struct Ctx : Module { using Module::Module; bool wants_mesh_first{}; } ctx{0x00010600};ctx.AddCapability(spv::Capability::Shader);
+    // (EmitContext's own members the block reads: a task program's DrawIndex, off here, as for every vertex program)
+    struct Ctx : Module { using Module::Module; bool wants_mesh_first{},mesh_fallback{},wants_capture_instances{}; } ctx{0x00010600};ctx.wants_capture_instances=capture;ctx.AddCapability(spv::Capability::Shader);
     ctx.SetMemoryModel(spv::AddressingModel::Logical,spv::MemoryModel::GLSL450);
     struct { bool support_vertex_instance_id; } profile{supported};
     struct { std::array<bool,5> loads; } info{};
@@ -39,7 +39,7 @@ std::vector<uint32_t> program(unsigned mask,bool supported) {
         Id v=ctx.AddGlobalVariable(ptr,spv::StorageClass::Input);ctx.Decorate(v,spv::Decoration::BuiltIn,builtin);inputs.push_back(v);
     };
     // DefineInputs emits these directly, or synthesizes Base* for Vulkan's Instance/VertexIndex path.
-    if(info.loads[IR::BaseInstance] || (!supported && info.loads[IR::InstanceId]))input(spv::BuiltIn::BaseInstance);
+    if(info.loads[IR::BaseInstance] || (!supported && (capture || info.loads[IR::InstanceId])))input(spv::BuiltIn::BaseInstance);
     if(info.loads[IR::BaseVertex] || (!supported && info.loads[IR::VertexId]))input(spv::BuiltIn::BaseVertex);
     if(info.loads[IR::DrawID])input(spv::BuiltIn::DrawIndex);
     const Id main=ctx.OpFunction(void_t,spv::FunctionControlMask::MaskNone,ctx.TypeFunction(void_t));
@@ -48,8 +48,8 @@ std::vector<uint32_t> program(unsigned mask,bool supported) {
 }
 int main(int argc,char**argv) {
     if(argc!=2)return 1;
-    for(unsigned support=0;support<2;support++)for(unsigned mask=0;mask<32;mask++) {
-        auto code=program(mask,support!=0);std::string name=std::string(argv[1])+"/"+std::to_string(support*32+mask)+".spv";
+    for(unsigned capture=0;capture<2;capture++)for(unsigned support=0;support<2;support++)for(unsigned mask=0;mask<32;mask++) {
+        auto code=program(mask,support!=0,capture!=0);std::string name=std::string(argv[1])+"/"+std::to_string(capture*64+support*32+mask)+".spv";
         FILE*f=std::fopen(name.c_str(),"wb");if(!f)return 2;
         auto n=std::fwrite(code.data(),4,code.size(),f);std::fclose(f);if(n!=code.size())return 3;
     }
@@ -60,6 +60,6 @@ int main(int argc,char**argv) {
         directory=Path(temp).resolve();directory.relative_to(work.resolve());cpp=directory/'fixture.cpp';exe=directory/'fixture.exe';cpp.write_text(fixture,encoding='utf-8');sirit=ROOT/'gpu/vk/sirit'
         subprocess.run([a.cxx,'-std=c++20','-O1','-I'+str(sirit/'include'),'-I'+str(sirit/'src'),'-I'+str(a.headers),str(cpp),*map(str,sorted((sirit/'src').rglob('*.cpp'))),'-o',str(exe)],check=True)
         subprocess.run([str(exe),str(directory)],check=True)
-        for case in range(64):subprocess.run([a.spirv_val,'--target-env','vulkan1.3',str(directory/f'{case}.spv')],check=True)
-    print('PASS:64 draw-parameter input/profile combinations')
+        for case in range(128):subprocess.run([a.spirv_val,'--target-env','vulkan1.3',str(directory/f'{case}.spv')],check=True)
+    print('PASS:128 draw-parameter input/profile/capture combinations')
 if __name__=='__main__':main()

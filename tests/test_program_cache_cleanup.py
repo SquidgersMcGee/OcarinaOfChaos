@@ -66,7 +66,7 @@ class CacheModuleCleanupTests(unittest.TestCase):
             if SANITIZE:
                 command += ['/fsanitize=address', '/Zi']
         else:
-            command = [compiler, '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
+            command = [compiler, '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-Werror', '-Wno-missing-field-initializers',
                        '-I' + str(directory), '-I' + str(ROOT / 'gpu/vk'), str(test_source), '-o', str(cls.executable)]
             if SANITIZE:
                 command += ['-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-fno-omit-frame-pointer']
@@ -101,6 +101,9 @@ class CacheModuleCleanupTests(unittest.TestCase):
 
     def test_answer_past_the_slots_refused(self):
         self.run_case('answer_desc')
+
+    def test_survivors_programs_stay_out_of_the_cache(self):
+        self.run_case('survivors')
 
 
 if __name__ == '__main__':

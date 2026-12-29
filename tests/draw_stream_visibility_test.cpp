@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 #include "barrier_rules.h"
+#include "flat_map.h"
+#include "wb_rec_wait.h"
 #include "desc_pool_grow.h"   // ((Triforce, 11-22, DESC-33) a slot's pool at half, whole once a recording ran out)
 namespace desc_pool_grow = mkwvk::desc_pool_grow;
 static void require(bool ok,const char* why) { if(!ok) { std::fprintf(stderr,"FAIL: %s\n",why); std::exit(1); } }
@@ -74,29 +76,66 @@ std::array<std::array<BankCache,2>,2>& bank_cache() { static std::array<std::arr
 void make_dummies() {}
 thread_local uint64_t desc_rec=0;   // (vk_draw.cpp: the recording the kept descriptors are of)
 static void fallback_overlap_recording() {}   // ((Triforce) RX_VK_FALLBACK_OVERLAP: no mesh fallback here)
+size_t depth_holds_forget(VkCommandBuffer) { return 0; }
 /* FLUSH */
 /* BEGIN */
-struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0;bool submitted=false; };
+struct UploadPiece { VkCommandPool pool{};VkCommandBuffer cmd{};bool ended=false; };
+struct Recording { int slot;VkCommandBuffer cmd,upload,init; VkFence fence;uint64_t value=1,batch=0;bool submitted=false;std::vector<UploadPiece> pieces{}; };
 struct Expected { BufferRef ref;std::vector<uint8_t> bytes; };
 std::map<VkCommandBuffer,std::vector<Expected>> expected;
 std::vector<int> submitted_slots;
 std::map<VkCommandBuffer,int> slots;
 bool texture_uploads_recorded() { return true; }
 void gprof_submitted(int,bool) {}
-void gpu_time_end(Recording&) {}
+void gpu_time_end(Recording&,bool) {}
+std::vector<UploadPiece> made_pieces;
+size_t texture_upload_pieces(VkCommandBuffer,std::vector<UploadPiece>& out) {
+    const size_t n=made_pieces.size();out.insert(out.end(),made_pieces.begin(),made_pieces.end());made_pieces.clear();return n;
+}
+std::set<VkCommandBuffer> targets_home;
+void draw_end_recording(VkCommandBuffer cmd) { targets_home.insert(cmd); }
+bool tail_early_record(Recording&) { return false; }
+void checkpoint_mark(VkCommandBuffer,uint64_t,char) {}
+void occ_copy_slot(Recording&) {}
+bool occ_live=false;
+void occ_seal(Recording&,uint64_t) { require(false,"occlusion queries are off"); }
+void host_read_barrier(VkCommandBuffer) {}
+namespace rec { bool parts=false;bool parts_wanted() { return parts; } bool take_flush_owed() { return false; } }
+bool memory_lazy_running() { return false; }
+void memory_lazy_submitted() {}
+void memory_part_submitted(uint64_t) {}
+bool memory_mirror_bind_wait(VkSemaphoreSubmitInfo*) { return false; }
+int memory_bg_importing() { return 0; }
+void memory_segment_early_submitted(uint64_t,uint64_t) {}
+void late_fix_flush_locked() {}
+const void* reflex_submit_id(const void* next) { return next; }
+VkResult submit_again(VkResult first,const VkSubmitInfo2&,VkFence) { return first; }
+bool vk_ft_on() { return false; }
+void vk_ft(const char*,...) {}
+void ft_gpu_watch_start() {}
+struct { std::atomic<int64_t> qs_bg{0},qs_bg_ns{0}; } stall_ct;
+void note_queue_top(uint64_t) {}
+bool rb_fix(int) { return true; }
 VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer) { return VK_SUCCESS; }
 VkSemaphore timeline{},rec_timeline{};
 uint64_t rec_seq=0;
 std::mutex rec_map_mu;
-std::multimap<uint64_t,uint64_t> value_rec;
-std::set<uint64_t> rec_open_values;
+std::map<uint64_t,uint64_t> value_rec;
+std::vector<uint64_t> rec_open_values,rec_open_qvalues;
+constexpr uint64_t kWholeSlots=16384;
+std::atomic<uint64_t> whole_val[kWholeSlots];
+mkwvk::wb_rec_wait::Finished fin_rec;
+mkwvk::wb_rec_wait::Parts rec_parts_by_value;
+std::atomic<bool> pend_held{false};
+bool pend_held_on() { return true; }
+std::atomic<int64_t> st_alone_submits{0};
 struct { std::vector<VkCommandBufferSubmitInfo> cbs;uint64_t signal=0,rec=0;bool any_signal=false;size_t recs=0; } pend;
 uint64_t batch_next=0;std::chrono::steady_clock::time_point pend_since;
 bool batch=false;bool batch_on() { return batch; }
 namespace barrier_rules = mkwvk::barrier_rules;   // (the held submits' rule, gpu/vk/barrier_rules.h: RX_VK_BATCH=1 here)
 barrier_rules::Batch batch_way() { return batch ? barrier_rules::Batch::Hold : barrier_rules::Batch::Off; }
 int submit_depth=0;
-int flush_reason=0;constexpr int FR_OTHER=0,FR_CAP=1,FR_IDLE=2;
+int flush_reason=0;constexpr int FR_OTHER=0,FR_CAP=1,FR_IDLE=2,FR_WAIT=3;
 bool batch_idle_on() { return false; }   // ((Triforce, 11-22, SYNC-09) RX_VK_BATCH_IDLE: off, as unset; not this test's)
 bool batch_gpu_idle() { return false; }
 bool event_writes_held(VkCommandBuffer) { return false; }   // (no event's write held: RX_VK_EVENT_BARRIER's, not this test's)
@@ -105,9 +144,11 @@ void end_pass(VkCommandBuffer) { require(false,"a pass ended at a submit"); }
 void full_barrier(VkCommandBuffer,const char*) { require(false,"a barrier at a submit"); }
 void device_lost() { require(false,"unexpected device loss"); }
 #define PROF(x) ((void)0)
+std::vector<VkCommandBuffer> sent;
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue,uint32_t count,const VkSubmitInfo2* submits,VkFence) {
     for(unsigned i=0;i<count;i++) for(unsigned j=0;j<submits[i].commandBufferInfoCount;j++) {
         auto cmd=submits[i].pCommandBufferInfos[j].commandBuffer;
+        sent.push_back(cmd);
         if(slots.count(cmd))submitted_slots.push_back(slots.at(cmd));
         for(auto& e:expected[cmd]) {
             auto& a=buffers.at(e.ref.buffer);auto& seen=coherent?a.cpu:a.visible;
@@ -122,10 +163,18 @@ void queue_flush_locked() {
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};si.commandBufferInfoCount=(uint32_t)pend.cbs.size();si.pCommandBufferInfos=pend.cbs.data();
     vkQueueSubmit2(dev.queue,1,&si,VK_NULL_HANDLE);pend.cbs.clear();
 }
+/* ALONE */
 /* SUBMIT */
-struct Job { Recording* r;int inits=0;bool uploads=true; };
+unsigned posted=0;
+bool post_part_submit(const PartSubmit& s) {
+    posted++;require(targets_home.count(s.r->cmd),"a part handed over before its depth images are home");
+    std::thread([s]{part_submit(s);}).join();return true;
+}
+struct Job { Recording* r;int inits=0;bool uploads=true;int index=0;uint64_t order=0; };
+struct { int64_t submit_ns=0,first_ns=0; } par_st;
+int64_t par_ns(std::chrono::steady_clock::time_point) { return 0; }
 void submit_segments(std::vector<Job>& jobs) {
-    bool init_lost=false;
+    bool init_lost=false;const auto t_dry0=std::chrono::steady_clock::now();
     for(auto& job:jobs) { Job* j=&job;
         /* SEGMENT */
     }
@@ -164,10 +213,18 @@ int main(int argc,char**argv) {
         Recording b=recording(1),c=recording(2);
         std::thread worker([&]{draw_begin_recording(1,b.cmd,1);write(b,997,4);write(b,3009,5);});worker.join();
         draw_begin_recording(2,c.cmd,1);write(c,487,6);require(cur==&res[2],"main thread current slot differs from submitted worker slots");
-        std::vector<Job> jobs{{&a,1,true},{&b,mode=="failed-segment"?-1:0,true},{&c,0,false}};submit_segments(jobs);
+        std::vector<Job> jobs{{&a,1,true,0,0},{&b,mode=="failed-segment"?-1:0,true,1,1},{&c,0,false,2,2}};submit_segments(jobs);
         require(submitted_slots==(mode=="failed-segment"?std::vector<int>{0}:std::vector<int>{0,1,2}),"segment failure/ordering contract");return 0;
     }
-    batch=mode=="batch";submit_recording(a);
+    if(mode=="pieces") {
+        const auto first=handle<VkCommandBuffer>(),lost=handle<VkCommandBuffer>(),second=handle<VkCommandBuffer>();
+        made_pieces={{{},first,true},{{},lost,false},{{},second,true}};submit_recording(a);
+        require(sent==std::vector<VkCommandBuffer>{a.upload,first,second,a.cmd} && queued==4,"uploads and their ended pieces go alone, before the commands");
+    } else if(mode=="recorder-part") {
+        rec::parts=true;submit_recording(a);
+        require(posted==1 && sent==std::vector<VkCommandBuffer>{a.upload,a.cmd} && queued==1,"a handed-over part is sent once");
+    } else { batch=mode=="batch";submit_recording(a); }
+    require(targets_home.count(a.cmd),"a recording ends with its depth images home");
     if(batch) {require(queued==0,"batch retained before queue use");queue_flush_locked();}
     if(mode=="reuse") {
         expected[a.cmd].clear();draw_begin_recording(0,a.cmd,2);require(res[0].si==0 && res[0].used==0 && res[0].streams.size()==3,"real begin resets used range and retains grown streams");

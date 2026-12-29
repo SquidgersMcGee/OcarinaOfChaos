@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "program_readahead.h"
+#include "survivors_moss_list.h"
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::fflush(stderr); std::_Exit(1); } } while (0)
 #define PROF_EXACT()
@@ -340,6 +341,20 @@ int taken_scenario() {
     return 0;
 }
 
+/// A Survivors level's own programs are not in the cache: a record of such a key is not read
+int survivors_scenario() {
+    for (const uint64_t key : {kMossKeys[0] ^ kSurvivorsMoss, kMossKeys[1] ^ kSurvivorsMoss,
+                               survivors_moss_list::kCullKeys[0] ^ survivors_moss_list::kSurvivorsCull,
+                               survivors_moss_list::kBladeKeys[0] ^ survivors_moss_list::kSurvivorsCull}) {
+        listed(key, 1);
+        CHECK(pick(key) == 0 && !reads.count(key) && is_listed(key));
+    }
+    listed(kMossKeys[0], 1);
+    CHECK(pick(kMossKeys[0]) == 1 && reads.at(kMossKeys[0]) == 1);
+    std::puts("survivors: a Survivors level's own programs were not looked for, the game's were");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     CHECK(argc == 2);
     const std::string s = argv[1];
@@ -349,6 +364,7 @@ int main(int argc, char** argv) {
     if (s == "release") return release_scenario();
     if (s == "choose") return choose_scenario();
     if (s == "taken") return taken_scenario();
+    if (s == "survivors") return survivors_scenario();
     std::fprintf(stderr, "no scenario %s\n", s.c_str());
     return 2;
 }

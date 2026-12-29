@@ -192,6 +192,9 @@ void pcache_main_written(int64_t) {}
 #include "pcache_carry.h"
 #include "pcache_carry_part.inc"
 
+bool compact = false;
+bool nv_compact_on() { return compact; }
+
 #define fwrite save_fwrite
 #define MoveFileExA save_replace
 #include "pipeline_cache_save.inc"
@@ -717,6 +720,35 @@ int run(const std::string& name) {
         CHECK(wait_until(copies, 2));
         pipeline_cache_save(true);
         CHECK(fit_asks == 2 && replacements == 2 && new_file() && save_errors == 0);
+    } else if (name == "play-growth") {
+        // In play the file is written again at 64 MB of growth, the compact cache (nv_compact_on) at 32 MB.
+        constexpr std::size_t mb = 1u << 20;
+        const auto ask = [] {
+            for (const int before = queries; queries == before; Sleep(5)) {
+                pcache_built_since_save = 32;
+                pipeline_cache_save(false);
+            }
+        };
+        pcache_saved_size = 2 * mb;
+        cache_size = 35 * mb;
+        ask();
+        compact = true;
+        cache_size = 33 * mb;
+        ask();
+        Sleep(20);
+        CHECK(copies == 0 && replacements == 0 && old_file());
+        cache_size = 35 * mb;
+        ask();
+        CHECK(wait_until(replacements, 1));
+        for (int i = 0; pcache_saved_size != 35 * mb && i < 3000; ++i) Sleep(1);
+        CHECK(pcache_saved_size == 35 * mb);
+        compact = false;
+        cache_size = 99 * mb;
+        ask();
+        CHECK(wait_until(replacements, 2));
+        CHECK(save_errors == 0 && start_errors == 0);
+        pipeline_cache_save(true);
+        CHECK(pcache_saved_size == 99 * mb);
     } else if (name == "let-go") {
         let_go = true;  // The cache let go: no save asks the driver anything, the file keeps its last save.
         pcache_built_since_save = 32;

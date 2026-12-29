@@ -4,7 +4,8 @@ A shadow page the diff knows must equal guest memory: a CPU write it never heard
 wrote the GPU's, whenever the GPU's result equalled the shadow's old word (PR 1109's review: an in-stream clear of a counter the
 game's conditions read, counted to last frame's value again, stayed cleared). These checks read the sources:
 
-- every host->gpu_write in gpu/vk is guest_cpu_write's own, or marked "shadows hear of" with a guest_cpu_wrote after it
+- every host->gpu_write in gpu/vk is guest_cpu_write's own, or marked "shadows hear of" with a guest_cpu_wrote after it,
+  or occ_write's compare-and-write, which reports with guest_cpu_wrote before it returns true
 - guest_cpu_write writes and reports; guest_cpu_wrote reports into the replay's list, which shadows_forget_written reads
 - memory_collect_written reports every page it collects that no capture takes (the only report of the game's writes with
   RX_VK_CAPTURE=0); a page left to the next capture is reported when the replay takes that capture (take_capture)
@@ -40,6 +41,7 @@ class ShadowReports(unittest.TestCase):
 
     def test_every_raw_guest_write_is_reported(self):
         wrapper = body(self.memory, "int guest_cpu_write(")
+        occ = body(self.replay, "bool occ_write(uint64_t addr, uint64_t expect, uint64_t count) {")
         for path in sorted(VK.glob("*.cpp")):
             text = path.read_text(encoding="utf-8")
             for m in re.finditer(r"host->gpu_write\(", text):
@@ -48,9 +50,19 @@ class ShadowReports(unittest.TestCase):
                 if path.name == "vk_memory.cpp" and wrapper.find(line.strip()) >= 0:
                     continue
                 where = "%s:%d" % (path.name, text.count("\n", 0, m.start()) + 1)
+                if path.name == "vk_replay.cpp" and occ.find(line.strip()) >= 0:
+                    continue
                 self.assertIn("shadows hear of", line, where + ": a CPU write of guest memory the write-back diff's shadows "
                               "never hear of; write it through guest_cpu_write")
                 self.assertIn("guest_cpu_wrote(", text[m.start():m.start() + 4000], where + ": marked, but no guest_cpu_wrote after it")
+
+    def test_a_count_written_late_is_reported(self):
+        # (a compare-and-write, so not through guest_cpu_write: both ways of it meet at one report, only a failed one leaves before)
+        occ = body(self.replay, "bool occ_write(uint64_t addr, uint64_t expect, uint64_t count) {")
+        self.assertEqual(occ.count("host->gpu_write("), 1)
+        self.assertEqual(occ.count("__atomic_compare_exchange_n("), 1)
+        self.assertEqual(occ.count("return"), 2)
+        self.assertRegex(occ, r"host->gpu_write\(addr, &count, 8\);\n    \}\n    if \(!ok\) return false;\n    guest_cpu_wrote\(addr, 8\);\n")
 
     def test_the_wrapper_writes_and_reports(self):
         wrapper = body(self.memory, "int guest_cpu_write(")

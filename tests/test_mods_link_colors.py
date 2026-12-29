@@ -38,16 +38,23 @@ int main(void) {
 """
 
 
+def loader_table(src):
+    """Entry, hash_str, link_colors_path, put, without the Survivors layer's walk and lookups between them (layer_index to tables_swap)"""
+    start = src.index("typedef struct { char *key; char *host;")
+    layer = src.index("static int layer_index(Layer *l,", start)
+    after = src.index("static int link_colors_path(const char *host) {", layer)
+    m = re.search(r"static void put\(const char \*key.*?\n\}\n", src[after:], re.S)
+    return src[start:layer] + src[after:after + m.end()] if m else None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cc", default=shutil.which("clang") or shutil.which("gcc") or r"C:\Program Files\LLVM\bin\clang.exe")
     a = ap.parse_args()
     src = (ROOT / "host" / "mods.c").read_text(encoding="utf-8")
-    start = src.index("typedef struct { char *key; char *host;")
-    m = re.search(r"static void put\(const char \*key.*?\n\}\n", src[start:], re.S)
-    if not m:
+    cut = loader_table(src)
+    if not cut:
         print("FAIL: put not found in host/mods.c"); return 1
-    cut = src[start:start + m.end()]
     with tempfile.TemporaryDirectory() as tmp:
         c = Path(tmp) / "t.c"
         exe = Path(tmp) / ("t.exe" if os.name == "nt" else "t")

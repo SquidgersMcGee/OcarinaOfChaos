@@ -26,6 +26,7 @@
   <a href="#before-you-play">Settings</a> &nbsp;◆&nbsp;
   <a href="#controls">Controls</a> &nbsp;◆&nbsp;
   <a href="#convert-saves">Saves</a> &nbsp;◆&nbsp;
+  <a href="#triforce-survivors">Survivors</a> &nbsp;◆&nbsp;
   <a href="#mods">Mods</a> &nbsp;◆&nbsp;
   <a href="#randomizer">Randomizer</a> &nbsp;◆&nbsp;
   <a href="#under-the-surface">How it works</a> &nbsp;◆&nbsp;
@@ -386,6 +387,45 @@ that in one folder. **Never attach game files.**
 
 <p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
+## <img src="assets/readme/ruby.svg" alt="" width="26"> Triforce Survivors
+
+**Triforce Survivors** is a mod by **[SquidgersMcGee](https://github.com/SquidgersMcGee)**, built on Triforce. It adds a
+"survivors" mode to the game: the camera looks down from above, Link attacks by himself, and enemies come at him from
+every side. This repository, [OcarinaOfChaos](https://github.com/SquidgersMcGee/OcarinaOfChaos), is Triforce with that
+mod in it.
+
+> [!NOTE]
+> **It is still in work.** Some parts are not finished or not yet tested in play. Only Link can be chosen so far.
+
+- **A run:** enemies drop rupees, and rupees are your experience. At each level up you pick one card: a stronger sword,
+  a stronger item, or an upgrade for Link. Chests hold new weapons, such as bombs, the boomerang, the hookshot, the
+  Megaton Hammer and Din's Fire. Beat the level's boss to win.
+- **Six levels:** Lost Woods, Death Mountain, Zora's Domain, Bottom of the Well, Desert Colossus and Hyrule Field, each
+  on Normal, Heroic or Master. Beat one to open the next.
+- **The Chamber of Sages:** the place between runs. Spend Gold Skulltula Tokens and medallions there on upgrades that stay.
+- **Level Editor:** shape and paint the ground and place the game's own models, inside the running game.
+
+**To start it,** choose the **Survivors** tab on the title screen (**R** on a controller).
+
+| Control | What it does |
+|---|---|
+| Left stick | Move |
+| Right stick | Aim; at rest, Link aims at the nearest enemy |
+| R (RB, R1) held + right stick | Turn the camera |
+| Right stick click | Switch between the view from above and third person |
+| ZL (LT, L2) | Hold up the shield |
+
+> [!IMPORTANT]
+> **Its levels need saves that are not here.** A level starts from a save in `Hyrule Survivors\saves\<level>` in your
+> game folder. Those saves are made from the game, so this repository does not contain them, and without one a level does
+> not start. [docs/survivors.md](docs/survivors.md) says how one is made.
+
+Your own saves stay as they are: each run plays on a copy of the level's save. How the mod is built and what is left to
+do are in [docs/survivors.md](docs/survivors.md). It is not *The Village and the Temple*, Hyraald's expansion, which is also
+called Hyrule Survivors (see [The Sages](#the-sages)).
+
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
+
 ## <img src="assets/readme/emerald.svg" alt="" width="26"> Mods
 
 Make a `mods` folder beside `Triforce.exe` and drop mods in with the usual layout, one folder a mod:
@@ -537,6 +577,8 @@ style and what a good pull request looks like.
 >
 > **NX2navi has merged with Triforce.** The two projects go on as one, under this name.
 
+- **[SquidgersMcGee](https://github.com/SquidgersMcGee):** creator of the [Triforce Survivors](#triforce-survivors) mod:
+  its game mode, levels, weapons and upgrades, the Chamber of Sages hub, its menus and its Level Editor.
 - **Evil:** Triforce's creator and lead. Brought the forest back to life with
   the GPU culling fixes for trees, ferns, grass, falling leaves, fireflies and the tree canopies; fixed the ambient
   light probes, the pond's water, the game's own fog, the freeze after loading a save and the exposure flicker; made the
@@ -583,6 +625,8 @@ Parts of Triforce come from other GPL projects (NotRexed's recompiler, Eden, suy
 GPL. Bundled components with their own GPL-compatible licenses (Sirit, Vulkan Memory Allocator, SDL, Opus, stb, zbic
 and the a64-kit tools) keep their notices in their own folders. Triforce Setup's tools package also carries Python and
 llvm-mingw, under their own licenses.
+
+Triforce Survivors is SquidgersMcGee's work, under the same license as Triforce.
 
 Hyrule Survivors is Hyraald's work, under his license (CC BY-NC-ND 4.0), and no part of it is in Triforce's source or
 releases: the launcher fetches his unchanged installer from his GameBanana page on the player's request, with the Python

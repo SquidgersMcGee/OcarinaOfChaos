@@ -21,8 +21,12 @@ ImGuiIO& GetIO() { std::abort(); } // No HDR/context transformation is modeled b
 /* DESTROY_PIXELS */
 using VmaAllocation = void*;
 struct { VkDevice device{}; bool hdr=false; } dev;
-struct { int hdr_white=200; } opts;
-ImU32 hdr10_of(ImU32 c, float) { std::abort(); return c; }
+/* UI_HDR */
+UiHdr ui_hdr_now() { std::abort(); }
+ImU32 hdr10_of(ImU32, const UiHdr&) { std::abort(); }
+ImU32 hdr10_texel(ImU32, const UiHdr&) { std::abort(); }
+unsigned logs=0;
+void logf(const char*, ...) { logs++; }
 bool srgb_target=false, coherent=false;
 int64_t presents=0;
 /* STATE */
@@ -131,7 +135,7 @@ int main(int argc,char**argv) {
     require(argc==3,"fixture arguments"); std::string mode=argv[1]; coherent=std::string(argv[2])=="coherent";
     bool alpha=mode.rfind("alpha",0)==0; ImTextureData tex; init_pixels(tex,alpha,2);
     if(mode=="no-backend") { tex.SetStatus(ImTextureStatus_WantUpdates); update_texture({},&tex); require(buffers.empty() && pending.empty() && !flushes,"no backend has no upload"); return 0; }
-    if(mode=="empty") { tex.SetStatus(ImTextureStatus_WantCreate); tex.Width=0; update_texture({},&tex); require(buffers.empty() && pending.empty() && !flushes,"empty request has no upload"); return 0; }
+    if(mode=="empty") { tex.SetStatus(ImTextureStatus_WantCreate); tex.Width=0; update_texture({},&tex); require(buffers.empty() && pending.empty() && !flushes,"empty request has no upload"); require(logs==1,"empty request told once"); return 0; }
     if(mode=="destroy") { install_existing(tex,alpha); finish(tex); require(!flushes && pending.empty(),"destroy has no staging upload"); return 0; }
     bool dirty=mode.find("dirty")!=std::string::npos || mode.find("fallback")!=std::string::npos;
     auto expected=pattern(8,6,alpha,2);
@@ -146,7 +150,7 @@ int main(int argc,char**argv) {
     if(mode.rfind("failure-",0)==0) {
         fault=mode.substr(8); update_texture({},&tex);
         require(tex.Status==ImTextureStatus_WantCreate && !tex.BackendUserData && tex.TexID==ImTextureID_Invalid,"failed create must remain retryable");
-        require(buffers.empty() && images.empty() && views.empty() && dead.empty() && pending.empty() && !flushes,"failed create must not flush or record"); fault.clear();
+        require(buffers.empty() && images.empty() && views.empty() && dead.empty() && pending.empty() && !flushes,"failed create must not flush or record"); require(logs==1,"failed create told once"); fault.clear();
     }
     srgb_target=alpha; update_texture({},&tex);
     require(tex.Status==ImTextureStatus_OK && tex.BackendUserData && pending.size()==1 && barriers==2,"successful upload publication/recording");

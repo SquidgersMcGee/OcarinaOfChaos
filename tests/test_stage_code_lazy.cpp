@@ -27,6 +27,7 @@
 
 #include "program_read_once.h"
 #include "stage_code_cache.h"
+#include "survivors_moss_list.h"
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::fflush(stderr); std::_Exit(1); } } while (0)
 #define PROF_EXACT()
@@ -95,9 +96,12 @@ int gpu_read(uint64_t at, void* dst, uint64_t n) {
         }
     return 0;
 }
+bool survivors_level = false, survivors_list = true;
+bool survivors_moss_list_on() { return survivors_list; }
 struct Host {
     int (*gpu_read)(uint64_t, void*, uint64_t);
-} host_s{gpu_read};
+    int (*survivors_playing)();
+} host_s{gpu_read, [] { return (int)survivors_level; }};
 Host* host = &host_s;
 struct Dev {
     bool mesh_shader = true, mesh_fallback = false;
@@ -139,7 +143,9 @@ bool still_valid(const NvnState&, const Program&) { return valid; }
 void miss_note(uint64_t, const char*, uint64_t, uint64_t, const NvnState&, const uint8_t*, size_t) {}
 void log_program_stages(const NvnState&, const char*) {}
 uint64_t graphics_key(const Code& vs, const Code* fs, const uint32_t*, const uint8_t*) { return vs.key ^ (fs ? fs->key * 31 : 0); }
+uint64_t authored_mesh_key = 0;
 uint64_t mesh_key(const Code* task, const Code& mesh, const Code* fs, const Code* prim, const uint8_t*) {
+    if (authored_mesh_key) return authored_mesh_key;
     return mesh.key * 7 ^ (task ? task->key * 11 : 0) ^ (fs ? fs->key * 13 : 0) ^ (prim ? prim->key * 17 : 0);
 }
 std::string made_of(std::initializer_list<const Code*> stages) {
@@ -349,6 +355,33 @@ void scenario_gate() {
     CHECK(pa && !pa->made.empty());
 }
 
+void scenario_survivors() {
+    place(0x1400, 0x14000, 5, 5), place(0x1700, 0x17000, 7, 8), place(0x1100, 0x11000, 1, 2);
+    const NvnState c = program({{0x14000, 0x1400}}), m = program({{0x17000, 0x1700}, {0x11000, 0x1100}});
+    CHECK(program_pick(c, ProgramKind::Compute, kTypes));
+    const auto compute = [&](uint64_t stage) {
+        codes[c.prog.serial].at(0).key = stage;
+        const Program* p = program_pick(c, ProgramKind::Compute, kTypes);
+        CHECK(p && p->codes[0] == stage);
+        return p->key;
+    };
+    const auto mesh = [&](uint64_t key) {
+        authored_mesh_key = key;
+        const Program* p = mesh_pick(m, kTypes);
+        CHECK(p);
+        return p->key;
+    };
+    for (const bool playing : {false, true, false})
+        for (const bool list : {true, false}) {
+            survivors_level = playing, survivors_list = list;
+            const uint64_t cull = playing && list ? survivors_moss_list::kSurvivorsCull : 0, moss = playing ? kSurvivorsMoss : 0;
+            for (const uint64_t key : survivors_moss_list::kCullKeys) CHECK(compute(key) == (key ^ cull));
+            for (const uint64_t key : survivors_moss_list::kBladeKeys) CHECK(compute(key) == (key ^ cull));
+            for (const uint64_t key : kMossKeys) CHECK(mesh(key) == (key ^ moss));
+            CHECK(compute(0x1234) == 0x1234 && mesh(0x5678) == 0x5678);
+        }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     const std::string s = argv[1];
@@ -357,6 +390,7 @@ int main(int argc, char** argv) {
     else if (s == "reread") scenario_reread();
     else if (s == "unlocked") scenario_unlocked();
     else if (s == "gate") scenario_gate();
+    else if (s == "survivors") scenario_survivors();
     else return 2;
     std::printf("%s: ok\n", s.c_str());
     return 0;

@@ -32,6 +32,7 @@ def main():
     state = source[source.index("struct Tex {"):source.index("void reap(bool all)")]
     actual = "\n".join(block(source, marker) for marker in ["void pixels(", "void update_texture(", "void reap(bool all)"])
     fixture = (ROOT / "tests/ui_texture_upload_test.cpp").read_text(encoding="utf-8")
+    fixture = fixture.replace("/* UI_HDR */", block(source, "struct UiHdr {") + ";")
     fixture = fixture.replace("/* STATE */", state).replace("/* UPLOADER */", actual)
     fixture = fixture.replace("/* DESTROY_PIXELS */", block(draw, "void ImTextureData::DestroyPixels()"))
     cases = ["rgba-create", "alpha-create", "rgba-dirty", "alpha-dirty", "rgba-fallback", "alpha-fallback",

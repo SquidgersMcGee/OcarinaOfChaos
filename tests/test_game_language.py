@@ -277,7 +277,8 @@ def main():
         host_c, host_exe = work / "host.c", work / "host.exe"
         host_c.write_text(HOST.replace("@TABLE@", table).replace("@READER@", definition(applet, "static const char *desired_language")),
                           encoding="utf-8")
-        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", str(host_c), "-o", str(host_exe)], check=True)
+        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-error=format-truncation", str(host_c), "-o", str(host_exe)],
+                       check=True)
         ours_cpp, ours_exe = work / "ours.cpp", work / "ours.exe"
         ours_cpp.write_text(OURS.replace("@ROOT@", ROOT.as_posix()), encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(ours_cpp), "-o", str(ours_exe)], check=True)

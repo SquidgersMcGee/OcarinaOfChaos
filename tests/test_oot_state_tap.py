@@ -558,8 +558,10 @@ def wiring(root, tap, mutation):
     defs = dict(re.findall(r"#define (STATE_\w+) (0x[0-9a-fA-F]+)", tap))
     check(re.search(r"#define OOT_GAMEDATA_SLOT %sULL\b" % defs["STATE_GAMEDATA_SLOT"], main_c) is not None,
           "GameDataMgr's slot differs from hos_main.c's")
-    check(re.search(r"#define OOT_EVENTMGR_SLOT %sULL\b" % defs["STATE_EVENTMGR_SLOT"], main_c) is not None,
-          "EventMgr's slot differs from hos_main.c's")
+    shared = (root / "host" / "survivors.h").read_text(encoding="utf-8")
+    check('#include "survivors.h"' in main_c and "#define OOT_EVENTMGR_SLOT" not in main_c and
+          re.search(r"#define OOT_EVENTMGR_SLOT %sULL\b" % defs["STATE_EVENTMGR_SLOT"], shared) is not None,
+          "EventMgr's slot differs from hos_main.c's (host/survivors.h)")
     check("recomp_load64(c, %sULL)" % defs["STATE_CAMERAS_SLOT"] in block(main_c, "static uint64_t oot_gameplay_view("),
           "the camera manager's slot differs from oot_gameplay_view's")
     check("recomp_load64(c, view) != %sULL" % defs["STATE_VIEW_VTABLE"] in main_c,

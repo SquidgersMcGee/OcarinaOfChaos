@@ -572,7 +572,7 @@ def main():
     api = (ROOT / "gpu" / "vk" / "vk_api.h").read_text(encoding="utf-8")
     for s in ("enum { HOS_OPT_BENCH_FRAMES = 434, HOS_OPT_BENCH_PREP_US, HOS_OPT_BENCH_GPU_US, HOS_OPT_BENCH_PIPE_US, "
               "HOS_OPT_BENCH_SHADER_US };", "enum { HOS_OPT_BENCH_SET_TEXT = 439, HOS_OPT_BENCH_SET_APPLY, HOS_OPT_BENCH_SET_STATE };",
-              "#define MKWVK_API_VERSION 27"):
+              "#define MKWVK_API_VERSION 53"):
         check(s in api, "gpu/vk/vk_api.h: %s" % s)
     check(not re.search(r"= 4(3[4-9]|4[01])\b", api.replace("HOS_OPT_BENCH_FRAMES = 434", "").replace("HOS_OPT_BENCH_SET_TEXT = 439", "")),
           "434 to 441 are the benchmark's alone")

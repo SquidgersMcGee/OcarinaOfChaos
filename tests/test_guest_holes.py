@@ -31,6 +31,7 @@ FIXTURE = r'''#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <sys/types.h>
+#include <unistd.h>
 #include <vector>
 #ifndef SEEK_DATA
 #define SEEK_DATA 3
@@ -59,6 +60,7 @@ static int64_t fake_lseek(int fd, int64_t pos, int whence) {
     }
     return errno = EINVAL, -1;
 }
+#undef lseek
 #define lseek fake_lseek
 #define GUEST_HOLES_TEST 1
 #include "guest_holes.h"

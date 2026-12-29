@@ -61,7 +61,7 @@ static int walk_row, walk_scale, walk_held;
 static int options_open, options_front, right_held;
 static char tapped[64];
 /* (the "held-input" case: the keys and the pad hold only what the case holds, the Z key (ZL's here) and the pad's buttons) */
-static int quiet, z_held;
+static int quiet, z_held, move_held;
 /* (the "menu-side-buttons" case: whether one of the game's menus has the mouse, and Mouse 4, A's here, is held) */
 static int game_menu_mouse, side_held;
 /* ((Triforce) 11-24, the "deck-mouse" case: the Steam Deck's built-in controls give the input, host/pad_sdl.c's answer;
@@ -88,7 +88,7 @@ LONG_PTR GetWindowLongPtrA(HWND window, int index) { (void)window; (void)index; 
 int GetClassNameA(HWND window, char *text, int size) { (void)window; return snprintf(text, (size_t)size, "fixture"); }
 short GetAsyncKeyState(int key) {
     key_queries++;
-    if (quiet) return (z_held && key == 'Z') || (side_held && key == VK_XBUTTON1) || (left_held && key == VK_LBUTTON) ? (short)-32768 : 0;
+    if (quiet) return (z_held && key == 'Z') || (move_held && key == 'D') || (side_held && key == VK_XBUTTON1) || (left_held && key == VK_LBUTTON) ? (short)-32768 : 0;
     return key == 'P' || key == 'D' || (walk_held && key == VK_CAPITAL) || (right_held && key == VK_RBUTTON) ? (short)-32768 : 0;
 }
 int hos_sdl_pads(uint64_t *buttons, int32_t stick[4]) {
@@ -118,6 +118,22 @@ void hos_gameplay_hud_toggle(void) { CHECK(!"Toggle HUD pressed with nothing bou
 /* the native mouse look (no camera found: the motion goes to mouse_stick) and the mouse's sensitivity, which
    read_input calls */
 int hos_mouse_native(void) { return -1; }
+int hos_mouse_captured_now(void) { return mouse_captured; }   /* (host/display.c's) */
+static int item_row_shown, item_asks, menu_close;
+void hos_oot_menu_input(int close) { menu_close = close; }   /* (host/oot_menu.c's) */
+static int mouse_item_choice(void) { return item_row_shown; }
+static uint64_t item_choice_buttons(int row, int mouse, int64_t now) {
+    CHECK(now == now_ns && (row || !mouse));
+    item_asks++;
+    return row && mouse ? 1ULL << B_RIGHT : 0;
+}
+static void compare_to_play(int64_t now) { CHECK(now == now_ns); }   /* (tests/test_reshade_compare_play.py) */
+static int topdown, editor_on;
+static uint64_t editor_pads;
+int hos_survivors_topdown(void) { return topdown; }
+int hos_sv_editor_on(void) { return editor_on; }
+void hos_survivors_pad(uint64_t *buttons, int32_t stick[4], uint64_t y_bit) { (void)buttons, (void)stick; CHECK(y_bit == 1ULL << B_Y); }
+void hos_sv_editor_pad(uint64_t *buttons, uint64_t pads, int32_t stick[4]) { (void)buttons, (void)stick; editor_pads = pads; }
 int hos_mouse_in_game_menu(void) { return game_menu_mouse; }   /* (host/display.c's) */
 void hos_mouse_native_free(int free) { (void)free; }
 /* ((Triforce, 11-22) whether the right stick turns the camera, told after every read: behind another window too, where the
@@ -175,6 +191,7 @@ static void packet(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx) {
     }
     for (int i = 0; i < 8; i++) CHECK(memory[64 + 2 * STATE_SIZE + i] == 0xa5);
     CHECK(commands == 0);
+    CHECK(menu_close == ((buttons & ((1ULL << B_B) | (1ULL << B_PLUS) | (1ULL << B_MINUS))) != 0));
     CHECK(hos_npad_buttons == buttons);   /* (the mods' cheats see the buttons the game was given: host/mod_cheats.c) */
 }
 
@@ -370,6 +387,40 @@ int main(int argc, char **argv) {
         side_held = 0; packet(0, 0, 0, 0);
         deck_builtin = 0; game_menu_mouse = 0;
         printf("PASS: a Steam Deck's built-in controls give their actions once, not again through the mouse they also show %s" "%c", name, 10);
+        free(memory);
+        return 0;
+    }
+    if (!strcmp(name, "item-row")) {
+        const uint64_t l = 1ULL << B_L, right = 1ULL << B_RIGHT;
+        char said[256];
+        front = quiet = mouse_captured = 1, mouse_motion = 20000;
+        packet(0, 0, 0, 20000);
+        hos_hid_rstick_said(said, sizeof said);
+        CHECK(strstr(said, "the mouse (20000, 0)") && !strstr(said, "a controller"));
+        item_row_shown = 1; packet(0, 0, 0, 0);          /* neither L nor R: no press */
+        pad_held = l; packet(l | right, 0, 0, 0);
+        deck_builtin = 1; packet(l, 0, 0, 0);
+        deck_builtin = 0; item_row_shown = 0; packet(l, 0, 0, 20000);
+        item_row_shown = 1; front = 0; menu_background = 1; packet(l, 0, 0, 0);
+        CHECK(item_asks == 6);
+        printf("PASS: the captured mouse turns the item row, not the right stick %s\n", name);
+        free(memory);
+        return 0;
+    }
+    if (!strcmp(name, "arena")) {
+        const uint64_t a = 1ULL << B_A, l = 1ULL << B_L, r = 1ULL << B_R;
+        front = quiet = mouse_captured = 1, mouse_motion = 20000;
+        packet(0, 0, 0, 20000);
+        topdown = 1; packet(0, 0, 0, 0);
+        left_held = 1; packet(1ULL << B_Y, 0, 0, 0);
+        CHECK(editor_pads == 0);                         /* the mouse's button is no pad's */
+        left_held = 0, pad_held = a, pad_raw_now = 1 << HOS_PAD_EAST; packet(a, 0, 0, 0);
+        CHECK(editor_pads == a);
+        topdown = 0, editor_on = 1, move_held = 1, mouse_motion = 0, pad_held = a | l | r; packet(a, 0, 0, 0);
+        CHECK(free_camera_axes == 32767 && free_camera_height == 0);
+        pad_held = r; packet(0, 0, 0, 0);
+        CHECK(free_camera_height == 1);
+        printf("PASS: the arena's top view and the level editor take their input %s\n", name);
         free(memory);
         return 0;
     }

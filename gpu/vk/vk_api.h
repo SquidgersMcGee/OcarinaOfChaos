@@ -316,8 +316,8 @@ enum { HOS_OPT_SURVIVORS_BACK = 187 };
    survivors_levels index (host/survivors_level_portals.c) opens that level's difficulty page */
 enum { HOS_OPT_SURVIVORS_PICK = 188 };
 // (Survivors) HOS_OPT_SURVIVORS_STAT, option_set: level << 26 | difficulty << 24 | kind << 22 | value (at most 2^22 - 1), host/survivors_stats.c
-enum { HOS_OPT_SURVIVORS_STAT = 432 };
-enum { HOS_OPT_SURVIVORS_OPTIONS = 433 };   // option_set 1: the pause menu's Options opens these options over the game; 2: the hub's Quit ends the game (host/survivors_pause.c)
+enum { HOS_OPT_SURVIVORS_STAT = 460 };
+enum { HOS_OPT_SURVIVORS_OPTIONS = 461 };   // option_set 1: the pause menu's Options opens these options over the game; 2: the hub's Quit ends the game (host/survivors_pause.c)
 enum { HOS_SURVIVORS_STAT_BEST, HOS_SURVIVORS_STAT_LONGEST, HOS_SURVIVORS_STAT_RUNS, HOS_SURVIVORS_STAT_WON };   // kind: seconds, seconds, count, count
 /* ((Triforce) 11-24: input rows of the Controls tab, 190 to 199 theirs. HOS_OPT_MOUSE_INVERT_X, option: its Invert mouse
    horizontal row, 1 on: the mouse's left and right swapped, as option 8, Invert mouse vertical, swaps its up and down.

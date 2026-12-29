@@ -61,7 +61,11 @@ struct Program {
     Stages stages{&ready, {}};
 };
 struct PipeEntry { std::atomic<bool> ready{false}; std::atomic<VkPipeline> pipeline{1}; };
-struct Targets { bool persistent = true; void* depth = nullptr; };   // ((Triforce, PIPE-29) depth: read by the budget)
+enum VkFormat { VK_FORMAT_UNDEFINED = 0 };
+struct Targets {
+    bool persistent = true; void* depth = nullptr;
+    int n = 0; VkFormat color_format[8]{}; uint32_t width = 0, height = 0;
+};   // ((Triforce, PIPE-29) depth: read by the budget)
 struct NvnState { struct { bool dt = false; } ds; };
 struct ParLock {};
 struct DrawArgs { bool indirect = true; int groups[3]{1, 1, 1}; int first_task = 0; };
@@ -79,6 +83,14 @@ inline bool on() { return false; }
 inline int mode() { return 0; }
 inline Program* lit_variant(const Program&) { std::abort(); }
 inline LitSets lit_sets(const Program&) { std::abort(); }
+}
+Program cut_program;
+PipeEntry cut_pipe;
+uint32_t cut_at_offset = ~0u;
+namespace sv_cut {
+constexpr uint32_t kNone = ~0u;
+inline uint32_t prepare(const NvnState&, const Program&, const DrawArgs&, VkFormat, bool, uint32_t, uint32_t) { return cut_at_offset; }
+inline Program* variant(const Program&) { return &cut_program; }
 }
 bool fallback_pipelines_made_late(Program&) { std::abort(); }
 void draw(int, NvnState&, const DrawArgs&) { std::abort(); }
@@ -139,13 +151,16 @@ void exposure_note(NvnState&, const Program&) {}
 void ensure_layout(Program&) {}
 // These cases use non-fallback programs, whose topology stays unchanged.
 int pipeline_topology(const Program&, int drawn) { return drawn; }
-PipeEntry* graphics_pipeline(const Program&, NvnState&, const Targets&, int, const unsigned char*) { return &pipe_entry; }
+PipeEntry* graphics_pipeline(const Program& p, NvnState&, const Targets&, int, const unsigned char*) { return &p == &cut_program ? &cut_pipe : &pipe_entry; }
+const Program* drawn;
+uint32_t drawn_cut;
 @WRITES_MEMORY@
 void decision(const Program* cp, const Targets& at) {
     NvnState s; DrawArgs d; int cmd = 0, topo = 0; unsigned char types[8]{};
 @BLOCK@
     // Fake draw/consumer witness only: not actual GPU shader execution or resource binding.
     ++draws;
+    drawn = &p, drawn_cut = sv_cut_at;
     if (effect) output = 42;
 }
 int failures;
@@ -189,6 +204,21 @@ int main() {
     scenario(1, true, false, false);
     scenario(1, false, false, false);
     scenario(0, false, false, false);
+    for (bool cut_hot : {false, true}) {
+        Program p;
+        current = &p, effect = 0;
+        publish();
+        pipe_entry.ready.store(true, std::memory_order_release);
+        cut_at_offset = 64, cut_pipe.ready.store(cut_hot, std::memory_order_release);
+        draws = pipeline_waits = 0;
+        decision(&p, {true});
+        check(draws == 1 && pipeline_waits == 0, "a cut draw waits for its variant or is left out");
+        check(drawn == (cut_hot ? &cut_program : &p) && drawn_cut == (cut_hot ? 64u : sv_cut::kNone),
+              "a cut draw takes its variant only once its pipeline is made");
+        cut_at_offset = sv_cut::kNone;
+        decision(&p, {true});
+        check(drawn == &p && drawn_cut == sv_cut::kNone, "a draw that is not cut takes the variant");
+    }
     std::printf("%d failures; fake CPU decision check only\n", failures);
     return failures ? 1 : 0;
 }

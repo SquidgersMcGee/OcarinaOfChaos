@@ -256,8 +256,10 @@ def main():
     # the input: the pad's own buttons bound to X and Y, the mouse over them and its click, the first read's click left out
     tick = block(menu, "void menu_tick() {")
     live = tick[tick.index("if (title_tabs_live()) {"):tick.index("auto later = [&] {")]
-    check("host->binding(HOS_BIND_PAD, i ? HOS_SW_Y : HOS_SW_X, 0)" in live and "if (hos_pad_bindable(p) && (pad_press >> p & 1)) go = i, pad_last = true;" in live,
-          "the tabs are not opened by the pad's own buttons the Switch's X and Y are bound to")
+    check("for (int i = 0; i < 3 && go < 0 && host && host->binding; i++) {" in live
+          and "host->binding(HOS_BIND_PAD, i == 2 ? HOS_SW_R : i ? HOS_SW_Y : HOS_SW_X, 0)" in live
+          and "if (hos_pad_bindable(p) && (pad_press >> p & 1)) go = i, pad_last = true;" in live,
+          "the tabs are not opened by the pad's own buttons the Switch's X, Y and R are bound to")
     check("HOS_BIND_KEY" not in live, "a key or a mouse button bound to X or Y opens a tab (the left mouse button is Y by default)")
     check("if (pad_press || under < 0) hover = -1;" in live and "else if (tab_moved || (tp.pressed & HOS_MOUSE_LEFT)) hover = under;" in live
           and "if (go < 0 && on && (tp.pressed & HOS_MOUSE_LEFT) && under >= 0) go = under, pad_last = false;" in live,

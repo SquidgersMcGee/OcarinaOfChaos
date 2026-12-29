@@ -108,8 +108,12 @@ def check_temporal(temporal):
 def check_replay(replay, fixture):
     loop = function(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const uint8_t* end = nullptr) {")
     in_order(loop, ["if (dry && dry_tail_find) dry_tail_check(p, h, a, avail, s);", "switch (h.op) {",
-                    "if (++dry_work % 64 == 0) par_points.push_back(", "} else {", "stream_work++;", "if (!worker) maybe_split(cmd);"],
+                    "if (++dry_work % par_point_every() == 0) {", "if (split_before_draw_on()) dry_point_wanted = true;",
+                    "else if (!seg_early_hook || seg_early_hook->wants(dry_work, p + h.size)) {",
+                    "par_points.push_back({p + h.size, s, ub_updates.size(), par_conds.size(), dry_work});", "} else {", "stream_work++;", "if (!worker) maybe_split(cmd);"],
              "replay()")
+    check('atoi(getenv("RX_VK_PARALLEL_POINT")), 8, 256) : 64;' in function(replay, "int64_t par_point_every() {"),
+          "the dry pass no longer keeps a point every 64 draws and dispatches by default")
     tail = function(replay, "void dry_tail_check(")
     for op in ("NOP_DRAW:", "NOP_DRAW_IDX:", "NOP_DRAW_INDIRECT:", "NOP_DRAW_MESH:", "NOP_DISPATCH:", "NOP_DISPATCH_INDIRECT:"):
         check("case " + op in tail, "dry_tail_check does not ask the hooks at %s" % op[:-1])
@@ -155,7 +159,7 @@ def main():
     start = temporal.index("    struct PrePoint {")
     prepoint = temporal[start:temporal.index("\n    };\n", start) + 8]
     start = temporal.index("bool temporal_pre_point(const Texture* color0, uint64_t program, bool* late) {")
-    pre = temporal[start:temporal.index("\n}\n", temporal.index("bool temporal_pre_pending() {")) + 3]
+    pre = function(temporal, "bool pre_scene_alive(State& s) {") + temporal[start:temporal.index("\n}\n", temporal.index("bool temporal_pre_pending() {")) + 3]
     start = replay.index("struct ParStats {")
     seg = replay[start:end_of(replay, "int64_t record_segment(VkCommandBuffer& cmd, const Segment& g) {")]
     hooks = "\n".join(line for line in replay.splitlines()

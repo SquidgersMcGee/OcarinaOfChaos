@@ -1,7 +1,7 @@
 """The real AppImage source-copy block preserves repository-local quoted header dependencies.
 
 No AppImage, toolchain, generated files or game is built. Bash runs only the source
-copy block before the separately bundled third-party dependencies.
+copy block, up to the first library it builds.
 """
 from pathlib import Path
 import os
@@ -47,7 +47,7 @@ class AppImageHeaders(unittest.TestCase):
         script = (ROOT / "scripts/linux/appimage.sh").read_text(encoding="utf-8")
         # Execute production commands, stopping before binaries/dependencies and all native build steps.
         start = script.index("# ---- the tools (the sources")
-        end = script.index("cp -a third_party/opus", start)
+        end = script.index("# ((Triforce, 11-29) and the library", start)
         with tempfile.TemporaryDirectory(prefix="hookshot-appimage-headers-") as folder:
             packaged = Path(folder) / "tools"
             packaged.mkdir()

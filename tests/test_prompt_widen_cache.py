@@ -7,8 +7,8 @@ image. guide_widened keeps the last image's array: one entry, used only when it 
 HOOKSHOT_PROMPTS_WIDEN_EACH=1 widens at every route, as before.
 
 Game-free, on blank images of the guide's size (no game file is read):
-  - through guide_layers for the xbox face, the 9 by 9 maximum is made once per route with the switch (as before) and at
-    most 5 times by default, once for each image that differs;
+  - through guide_layers for each face, the 9 by 9 maximum is made once per route with the switch (as before) and by
+    default once each time a route is given another image than the route before it, at most 8 times for the 5 textures;
   - what guide_layers returns is the same either way, byte for byte: the lines that stay and every pad input's line,
     for the xbox face and the Switch face;
   - asked twice for one image the second answer is the kept array, with no filter; an entry that holds another image
@@ -37,7 +37,8 @@ def check(cond, what):
 
 
 def layers(face, each):
-    """guide_layers on blank game images: (what it returned as bytes, the 9 by 9 maxima made, the routes asked)"""
+    """guide_layers on blank game images: (what it returned as bytes, the 9 by 9 maxima made, the routes asked, how
+    often a route's image is not the one of the route before)"""
     from PIL import Image, ImageFilter
     game = [Image.new("L", SIZE, 0) for _ in prompt_assets.GUIDES]
     made, routes = [], []
@@ -48,7 +49,7 @@ def layers(face, each):
         return real_filter(size)
 
     def route(*a, **k):
-        routes.append(a[4])
+        routes.append(a[5])
         return real_route(*a, **k)
 
     prompt_assets._WIDENED.clear()
@@ -60,7 +61,8 @@ def layers(face, each):
         for end, lines in ends:
             for pad, im in lines.items():
                 out["%d %s %s" % (tx, end, pad)] = im.tobytes()
-    return out, made.count(9), len(routes)
+    changes = sum(i == 0 or routes[i - 1] is not stays for i, stays in enumerate(routes))
+    return out, made.count(9), len(routes), changes
 
 
 def main():
@@ -69,12 +71,13 @@ def main():
 
     # ---- through guide_layers: fewer maxima, the same layers
     for face in ("xbox", "switch"):
-        before, widened_before, routes_before = layers(face, True)
-        now, widened_now, routes_now = layers(face, False)
+        before, widened_before, routes_before, _ = layers(face, True)
+        now, widened_now, routes_now, changes = layers(face, False)
         check(routes_before == routes_now and routes_now > 20, "%s: %d and %d routes" % (face, routes_before, routes_now))
         check(widened_before == routes_before, "%s: with the switch %d maxima for %d routes, not one each"
               % (face, widened_before, routes_before))
-        check(widened_now <= 5, "%s: %d maxima by default, more than the 5 images that differ" % (face, widened_now))
+        check(widened_now == changes, "%s: %d maxima by default, the image changes %d times" % (face, widened_now, changes))
+        check(widened_now <= 8, "%s: %d maxima by default, more than 8" % (face, widened_now))
         check(sorted(before) == sorted(now), "%s: the layers' names differ" % face)
         differ = [name for name in before if before[name] != now[name]]
         check(not differ, "%s: layers differ from the ones widened at every route: %s" % (face, differ[:6]))

@@ -233,14 +233,19 @@ int main() {
 LOAD = r"""
 #define NOMINMAX
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <set>
 #include <string>
+#include <vector>
 #ifdef _WIN32
 #include <windows.h>
+#endif
+#ifndef _Static_assert   // (gpu/render/rx_nvn.h is C: g++ does not take its asserts in C++)
+#define _Static_assert static_assert
 #endif
 #include "@VK@/vk_api.h"
 #include "@VK@/upscaler_rows.h"
@@ -251,6 +256,16 @@ LOAD = r"""
 #include "@VK@/output_sizes.h"
 #include "@VK@/replay_threads.h"
 #include "@VK@/ini_merge.h"
+#include "@VK@/achievement_rows.h"
+#include "@VK@/save_file_rows.h"
+#include "@VK@/survivors_select.h"
+#include "@VK@/fps_levels.h"
+#include "@VK@/n64_rules.h"
+#include "@VK@/rt_preset.h"
+#include "@VK@/evil_hd.h"
+#include "@VK@/menu_restart.h"
+#include "@VK@/reshade/fx_builtin.h"
+#include "@VK@/sim_turf.h"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); return 1; } } while (0)
 namespace mkwvk {
 @OPTIONS@
@@ -262,6 +277,30 @@ namespace mr7 = merged_rows;
 @OUT@
 @STUBS@
 constexpr int kMaxMics = 16;
+@NAMES@
+const MkwVkHost* host = nullptr;   // (no host here: the rows' values alone)
+int output_pick = 0, dlss5_preset_ui = 0;
+@PRESET_ROW@
+/* (what the table and the reading take from other files: the values the rows point at, their words nothing here reads) */
+namespace sim_turf_settings {
+int global = 0;
+std::array<int, 4> multipliers{}, values{};
+}
+const char* sim_turf_text_multiplier(int) { return nullptr; }
+const char* sim_turf_text_fade(int) { return nullptr; }
+const char* sim_turf_text_count(int) { return nullptr; }
+const char* sim_turf_text_power(int) { return nullptr; }
+constexpr const char* kReshadeCompare = "Compare ReShade Preset";
+constexpr const char* kReshadeRescan = "Rescan ReShade presets";
+namespace reshade_menu {
+int user_pick = 0;
+const char* tx_preset(int) { return nullptr; }
+const char* hn_preset(int, int) { return nullptr; }
+const char* tx_user(int) { return nullptr; }
+}
+namespace i18n { int lang_count() { return 13; } }
+namespace rt { bool scene_capable_unasked() { return true; } }
+namespace fsr4fg { bool offered_known() { return true; } }
 constexpr char kModCheatHelp[] = "";
 struct { char names[96][8]; } mod_cheats;
 @MOD_ROWS@
@@ -278,6 +317,19 @@ std::string mic_want, gpu_want;
 std::string mic_key(const char* name) { return name; }
 void refresh_mics() {}
 void mic_tell_host() {}
+std::vector<std::string> fs_screen_labels;
+std::string fs_screen_want, output_want, output_saved_name;
+std::string fs_key(const std::string& label) { return label; }
+void refresh_outputs() {}
+void dlss5_custom_read(const char*) {}
+void sens_watch(const char*) {}
+bool fg_dlss_offered = true;
+int fg_dlss_max = mr7::kDlssMultMax;
+namespace mr = menu_restart;
+mr::State restart_state;
+std::atomic<int> res_held{0};
+int restart_slot_of(const Row&) { return -1; }   // (no start value kept: the rows' plain ones)
+@READERS@
 int rumble_step(int v) { return (std::min(std::max(v, 0), 300) + 12) / 25 * 25; }
 int hdr_at_start, renodx_at_start, upscale_pre_at_start, tex_detail_at_start, tex_bc1_at_start, replay_threads_at_start;
 bool has_options = false;
@@ -390,6 +442,8 @@ int main(int argc, char** argv) {
     CHECK(opts.fg_method == mr7::FGM_OFF && opts.fg_mult == 6 && opts.framegen == 0);
     read("options_version=12\n");
     CHECK(opts.fg_method == mr7::FGM_OFF && opts.fg_mult == mr7::FGX_AUTO);
+    read("foliage_thickness=1\nground_fog_density=2\noptions_version=12\n");
+    CHECK(opts.survivors_foliage == 1 && opts.survivors_fog == 2);
     /* the HDR row takes a restart for Native + RenoDX alone (the scene's RGBA16F target and RenoDX's shaders are chosen at
        the start); Off, Expanded and Native change at once, as the HDR row did */
     const Row* hdr = nullptr;
@@ -451,12 +505,17 @@ def load_fixture():
     reading = block(init, init.index('if (FILE* f = fopen(ini_path().c_str(), "r")) {'))
     check("merged_rows::migrate(legacy_output && version == 8 ? 7 : version, before7," in reading,
           "menu_init's reading of the file does not migrate an older one")
-    sync = definition(menu, "void merged_sync")
+    sync = definition(menu, "void framegen_runtime") + "\n" + definition(menu, "void merged_sync")
+    readers = "\n".join(definition(menu, head) for head in ("bool can_outputs", "std::string output_id_key", "void rt_row_set"))
+    used = set(re.findall(r"\bk[A-Z]\w*", table))
+    names = "\n".join(line for line, name in re.findall(r'^(constexpr (?:const )?char\*? (k\w+)(?:\[\])? = "[^"\n]*";)', menu, re.M)
+                      if name in used and name not in merged and name not in mod_rows)
     fixture = LOAD
     for mark, text in (("@OPTIONS@", re.search(r"struct Options \{.*?\n\};", header, re.S).group(0)),
                        ("@TABS@", re.search(r"enum MenuTab \{.*?\};", menu, re.S).group(0)),
                        ("@ROW@", re.search(r"struct Row \{.*?\n\};", menu, re.S).group(0)),
                        ("@OUT@", out), ("@STUBS@", stubs), ("@MOD_ROWS@", mod_rows), ("@MERGED@", merged), ("@TABLE@", table),
+                       ("@NAMES@", names), ("@PRESET_ROW@", definition(menu, "bool dlss5_unsaved")), ("@READERS@", readers),
                        ("@INI_KEY@", definition(menu, "const char* ini_key")), ("@INI_ROW@", definition(menu, "bool ini_row")),
                        ("@LOAD@", reading), ("@SYNC@", sync), ("@RESTART@", definition(menu, "int restart_value_of"))):
         fixture = fixture.replace(mark, text)

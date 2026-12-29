@@ -177,16 +177,31 @@ class Rules(unittest.TestCase):
         self.assertEqual(K.group_of("Land_X", 3.9, 2.9, 1), "rock")
         self.assertEqual(K.group_of("Land_X", 0.5, 2, 1.0), "rock")
         self.assertEqual(K.group_of("Land_X", 0.9, 0.9, 0.9), "pebble")
-        self.assertEqual(K.GROUPS, ("wall", "block", "rock", "pebble", "prop", "tree"))
+        self.assertEqual(K.group_of("Land_X", 32, 30, 20), "wall")
+        for size in ((32.1, 30, 20), (32, 30.1, 20), (32, 30, 20.1)):
+            self.assertEqual(K.group_of("Land_X", *size), "mass")
+        self.assertEqual(K.GROUPS, ("wall", "block", "rock", "pebble", "prop", "tree", "mass"))
+
+    def test_a_zone_has_its_own_tree_and_prop_names(self):
+        self.assertEqual(K.group_of("Land_X_Tree_A_01", 20, 20, 20, zone="hyrulefield"), "tree")
+        self.assertEqual(K.group_of("Land_X_Tree_A_01", 20, 20, 20), "wall")
+        self.assertEqual(K.group_of("Land_X_TreeStump_Tree_A", 2, 2, 2, zone="hyrulefield"), "rock")
+        self.assertEqual(K.group_of("Land_X_Mushroom_A", 20, 20, 20, zone="hyrulefield"), "prop")
+        self.assertEqual(K.group_of("Land_X_DryTree_01", 20, 20, 20, zone="hyrulefield"), "wall")
+        self.assertEqual(K.zone_ids("hyrulefield"), {"floor": [0, 7, 3, 2], "edge": [33, 56], "steep": 8})
+        self.assertEqual(K.zone_ids("deathmountain"), K.IDS)
 
     def test_scatter(self):
         out = ["GreatFairyFountain", "HidingHole"]
-        self.assertEqual(K.scatter_of("Land_Rock", 3, (1, 1, 1), False, out), 1)
-        self.assertEqual(K.scatter_of("Land_Rock", 2, (1, 1, 1), False, out), 0)
-        self.assertEqual(K.scatter_of("Land_Rock", 9, (1, 1, 1), True, out), 0)
-        self.assertEqual(K.scatter_of("Land_Plane", 9, (3, 0.0, 3), False, out), 0)
-        self.assertEqual(K.scatter_of("Land_GreatFairyFountain_Flower_A", 112, (1, 1, 1), False, out), 0)
-        self.assertEqual(K.scatter_of("Land_HidingHole_Base_I_03", 3, (19, 13, 27), False, out), 0)
+        self.assertEqual(K.scatter_of("Land_Rock", 3, (1, 1, 1), False, out, "rock"), 1)
+        self.assertEqual(K.scatter_of("Land_Rock", 2, (1, 1, 1), False, out, "rock"), 0)
+        self.assertEqual(K.scatter_of("Land_Rock", 9, (1, 1, 1), True, out, "rock"), 0)
+        self.assertEqual(K.scatter_of("Land_Plane", 9, (3, 0.0, 3), False, out, "rock"), 0)
+        self.assertEqual(K.scatter_of("Land_GreatFairyFountain_Flower_A", 112, (1, 1, 1), False, out, "rock"), 0)
+        self.assertEqual(K.scatter_of("Land_HidingHole_Base_I_03", 3, (19, 13, 27), False, out, "wall"), 0)
+        for group in ("wall", "mass"):
+            self.assertEqual(K.scatter_of("Land_Cliff", 1, (100, 40, 30), True, out, group), 1)
+            self.assertEqual(K.scatter_of("Land_Cliff", 1, (100.1, 40, 30), True, out, group), 0)
 
 
 class Kit(unittest.TestCase):
@@ -201,7 +216,8 @@ class Kit(unittest.TestCase):
         acts += [{"Gyaml": "Land_HidingHole_Base", "Translate": [x, 0.0, -14.0]} for x in (-8.0, 0.0, 8.0)]
         acts += [{"Gyaml": "Land_Far", "Translate": [x, 0.0, 900.0]} for x in (-900.0, 0.0, 900.0)]
         acts += [{"Gyaml": "Land_FarGround_A", "Translate": [0.0, 0.0, 0.0]}]
-        acts += [{"Gyaml": "Land_NoShape", "Translate": [0.0, 0.0, 0.0]}, {"Gyaml": "Obj_Pot", "Translate": [1.0, 0.0, 1.0]}]
+        acts += [{"Gyaml": "Land_NoShape", "Translate": [0.0, 0.0, 0.0]}, {"Gyaml": "Obj_Pot", "Translate": [1.0, 0.0, 1.0]},
+                 {"Gyaml": "Obj_Rupee_Green", "Translate": [2.0, 0.0, 1.0]}, {"Gyaml": "Enemy_X", "Translate": [3.0, 0.0, 1.0]}]
 
         class Zs:
             def __init__(self, romfs):
@@ -229,7 +245,7 @@ class Kit(unittest.TestCase):
         finally:
             F.Zs, F.model_files, F.banc, F.bfres_triangles, F.terrain, K.area_box, K.ZONES = old
         self.assertEqual(set(kit), {"version", "zone", "path", "ids", "groups", "foliage", "models", "unread"})
-        self.assertEqual((kit["version"], kit["zone"], kit["unread"]), (1, "made", ["Land_NoShape"]))
+        self.assertEqual((kit["version"], kit["zone"], kit["unread"]), (1, "made", ["Land_NoShape", "Obj_Pot"]))
         self.assertEqual(set(kit["path"]), {"real", "build"})
         self.assertEqual(kit["path"]["build"], 10.5)
         self.assertEqual(set(kit["ids"]), {"floor", "edge", "steep"})
@@ -241,7 +257,9 @@ class Kit(unittest.TestCase):
         m = {x["name"]: x for x in kit["models"]}
         self.assertEqual(sorted(m), sorted(shapes))
         for x in kit["models"]:
-            self.assertEqual(set(x), {"name", "group", "rises", "scatter", "count", "size", "lo", "hi", "bottom", "top", "tilt", "edge"})
+            self.assertEqual(set(x) - {"relief"},
+                             {"name", "group", "rises", "scatter", "count", "size", "lo", "hi", "open", "bottom", "top", "tilt", "edge"})
+            self.assertEqual("relief" in x, x["name"] == "Land_Wall", x["name"])
             self.assertIn(x["group"], K.GROUPS)
         self.assertEqual({n: x["scatter"] for n, x in m.items()},
                          {"Land_Wall": 1, "Land_Rock": 1, "Land_Twice": 0, "Land_Plane": 0, "Land_HidingHole_Base": 0, "Land_Far": 0, "Land_FarGround_A": 0})

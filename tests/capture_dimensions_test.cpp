@@ -43,10 +43,16 @@ void destroy_buffer(VkBuffer,VmaAllocation) {}
 VKAPI_ATTR void VKAPI_CALL vkDestroyImageView(VkDevice,VkImageView,const VkAllocationCallbacks*) {}
 /* SETUP */
 thread_local bool smooth_mine = false;   // ((Triforce) vk_replay.cpp: the present under way is the game's own, for Frame pacing)
-void present_image(VkImage,uint32_t,uint32_t,const int*,VkImageView) { presented++; }
+thread_local int64_t present_check_frame = 0;
+thread_local bool present_dlssg_picture = false;
+void present_image(VkImage,uint32_t,uint32_t,const int*,VkImageView) {
+    require(smooth_mine && present_check_frame==77 && present_dlssg_picture,"the present is not marked as the game's own frame");
+    presented++;
+}
 void tick() {
     VkImage src=reinterpret_cast<VkImage>(uintptr_t(0xff)); const char* shots="test";
     uint32_t sw=1720,sh=720; const int* crop=nullptr; VkImageView direct_view{}; bool interpolated=false;
+    [[maybe_unused]] const int64_t presents=77; [[maybe_unused]] const bool dlssg_picture=true;
     /* GATE */ { capture_entries++; }
     /* PRESENT_TAIL */
 }
@@ -63,7 +69,10 @@ int main(int argc,char**argv) {
     dev.swap_extent.height=std::min(720u,dev.props.limits.maxImageDimension2D);
     const bool valid=std::atoi(argv[2])!=0; dev.offscreen=std::atoi(argv[3])!=0;
     if(valid) expected_bytes=(uint64_t)kShotW*kShotH*4;
-    tick(); tick();
+    for(int i=0;i<2;i++) {
+        tick();
+        require(!smooth_mine && !present_check_frame && !present_dlssg_picture,"the present left its marks for the next one");
+    }
     require(capture_entries==(valid?2u:0u),"invalid dimensions reached the capture producer");
     require(valid?calls==5:calls==0,"dimension rejection must precede every Vulkan allocation");
     require(errors==(valid?0u:1u),"invalid capture must be reported exactly once");

@@ -23,6 +23,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 LAUNCHER = ROOT / "launcher"
 UI = LAUNCHER / "ui"
+SAVED_KEY = '"n64_rem_colour"'   # triforce_options.ini's own key (gpu/vk/n64_rules.h)
 
 
 def read(path):
@@ -100,7 +101,7 @@ class LauncherColorTests(unittest.TestCase):
             for path in sorted((LAUNCHER / part).rglob("*.cs")):
                 if {"bin", "obj"} & set(path.relative_to(LAUNCHER).parts):
                     continue
-                found = [s for s in literal.findall(read(path)) if re.search(r"(?i)colour", s)]
+                found = [s for s in literal.findall(read(path)) if re.search(r"(?i)colour", s) and s != SAVED_KEY]
                 self.assertEqual(found, [], path.relative_to(ROOT).as_posix())
 
 

@@ -56,12 +56,16 @@ const char *hos_sdl_error(void) { return "no device"; }
 /* SDL's microphones: "Test microphone", two "Twin" and a long name, as ids id_base.. ; the default (id 0) opens unless
    no_default */
 static int listed = 1, no_default, opens, opened, closed, mic_bytes, next_sample, last_format, last_rate, last_channels;
-static int expanded_list;
+static int expanded_list, no_devices;
 static uint32_t id_base = 7, last_id = 99;
 #define LONG_NAME "Microphone Array (Intel\xc2\xae Smart Sound Technology for Digital Microphones)"
 int hos_sdl_mic_list(uint32_t *ids, char (*names)[128], int max) {
     static const char *const all[4] = {"Test microphone", "Twin", "Twin", LONG_NAME};
     int n = 0;
+    if (!listed && !no_devices && max > 0) {   /* (the wanted one is gone: the computer's own, the default, is still there) */
+        ids[0] = 500, strcpy(names[0], "Built-in microphone");
+        return 1;
+    }
     for (; n < listed && n < max && (expanded_list || n < 4); n++) {
         ids[n] = id_base + (uint32_t)n;
         if (expanded_list) {
@@ -240,6 +244,19 @@ int main(void) {
     if (last_id != 0) FAIL(44, "the menu's word that it is unplugged: the default at once (%u)", last_id);
     cases += 3;
 
+    /* no microphone in the system: the default is not even opened (SDL blocks for seconds), silence until one is plugged in */
+    no_devices = 1, hos_mic_select(1, "", -1);
+    const int none_from = opens;
+    (void)FILLED(stream), PURGE(stream);
+    MS(10);
+    if (opens != none_from || FILLED(stream) != 480) FAIL(50, "none in the system: %d opens", opens - none_from);
+    MS(3000), (void)FILLED(stream);
+    if (opens != none_from) FAIL(51, "none in the system: opened at the retry");
+    no_devices = 0, listed = 1;
+    MS(6000), (void)FILLED(stream);
+    if (opens != none_from + 1 || last_id != 0) FAIL(52, "one plugged in: the default opened (%d, id %u)", opens - none_from, last_id);
+    cases += 3;
+
     /* a name past the ini's 60 bytes: the menu's kept name (cut) finds it, as does its whole name */
     listed = 4, id_base = 7, hos_mic_count();
     char kept[64] = {0};
@@ -330,6 +347,7 @@ int main(void) {
 
 
 MENU_FIXTURE = r"""#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -456,7 +474,7 @@ def main():
             (folder / name).write_text(text, encoding='utf-8')
         exe = folder / 'fixture'
         subprocess.run([a.cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(folder), str(folder / 'fixture.c'),
-                        '-o', str(exe)], check=True)
+                        '-o', str(exe), '-lm'], check=True)
         subprocess.run([str(exe)], check=True)
         # (the menu's side: the row's choice by name, gpu/vk/vk_menu.cpp)
         menu = (ROOT / 'gpu' / 'vk' / 'vk_menu.cpp').read_text(encoding='utf-8')

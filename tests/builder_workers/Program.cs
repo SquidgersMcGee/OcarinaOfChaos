@@ -16,7 +16,7 @@ static class Program
     }
 
     static ProcessStartInfo Info(Tools tools, string[] args, int? workers = null) =>
-        (ProcessStartInfo)InfoMethod.Invoke(null, new object?[] { tools, args, workers, null })!;   // (ngxSdk: none)
+        (ProcessStartInfo)InfoMethod.Invoke(null, new object?[] { tools, args, workers, null, null })!;   // (ngxSdk, stopEvent: none)
 
     static async Task<JsonElement> Delivery(ProcessStartInfo info)
     {

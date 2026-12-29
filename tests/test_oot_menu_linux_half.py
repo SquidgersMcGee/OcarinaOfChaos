@@ -200,7 +200,8 @@ class OotMenuBenchOtherHalfTest(unittest.TestCase):
             shutil.copy(ROOT / "host" / "guest_bounds.h", tmp / "host" / "guest_bounds.h")
             (tmp / "host" / "t.c").write_text(FIXTURE, encoding="utf-8")
             binary = tmp / "t.exe"
-            other_half = ["-DHOS_OOT_MENU_NO_MOUSE"]   # (the game's builds, Linux's too, have the first half)
+            other_half = ["-DHOS_OOT_MENU_NO_MOUSE",   # (the game's builds, Linux's too, have the first half)
+                          "-Wno-unknown-warning-option", "-Wno-unused-but-set-global"]   # (autoload_hold_ns is read by the first half only)
             build = subprocess.run([compiler, "-std=gnu11", "-Wall", "-Werror", "-O1", "-g"] + other_half +
                                    [str(tmp / "host" / "t.c"), str(tmp / "host" / "oot_menu.c"), "-o", str(binary)],
                                    text=True, capture_output=True)

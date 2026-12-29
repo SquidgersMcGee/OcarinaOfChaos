@@ -657,6 +657,11 @@ def wiring():
     script = block(hid, "static void scripted_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {")
     check("script_mouse[0]" in script and "p.mouse[s[1] == 'Y']" in hid, "the script's MX= and MY= do not move the mouse")
     hook = block(mouse, "void hos_mouse_camera(uint64_t cam) {")
+    arena = block(hook, "{   /* ((Survivors) the arena's camera held still")
+    check(0 <= arena.find("if (looks_like_camera(cam)) {") < arena.find("if (hos_survivors_camera(cam, state, &yaw)) {") <
+          arena.find("putf(cam + YAW_AT, yaw);") < arena.find("return;") and arena.count("putf(") == 1,
+          "the arena's camera changes the game's where the arena does not hold it")
+    hook = hook.replace(arena, "")
     gate, guest = hook.find("const int recorded = hos_input_movie_active();"), hook.find("GP(MOVIE_VIEW_INPUTS)")
     ask = hook.find("movie = hos_input_movie_cam_begin(&mc, (uint32_t *)GP(cam + MOVIE_VIEW_AT), inputs);")
     check(0 <= gate < hook.find("looks_like_camera(cam)") < guest < ask and "int native = recorded ? -1 : native_on();" in hook and
@@ -669,7 +674,7 @@ def wiring():
           "the turn is not the recording's or the script's")
     tick = block(menu, "void hos_oot_menu_tick(Ctx *c, uint64_t screen) {\n    if (!screen) return;")   # (Windows': Linux has a stub)
     check("if (hos_input_movie_playing()) {" in tick and "hos_input_movie_menu_take(screen, &m)" in tick and
-          "} else if (mine) {" in tick, "the menu mouse plays the player's mouse during a replay")
+          "} else if (mine && (!autoload_hold_ns || now - autoload_hold_ns > 1000000000)) {" in tick and tick.count("mouse_tick(c, screen);") == 1, "the menu mouse plays the player's mouse during a replay")
     check("hos_input_movie_menu(1, screen, button, NULL);" in block(menu, "static int set_focus(Ctx *c, uint64_t screen, uint64_t button) {") and
           "hos_input_movie_menu(2, screen, 0, key);" in block(menu, "static int set_item_key(Ctx *c, uint64_t screen, const char *key) {"),
           "the menu mouse's choices are not recorded")
@@ -677,7 +682,8 @@ def wiring():
     check(0 <= lift.find("if (hos_input_movie_active()) {") < lift.find("recomp_load32(c, actor + 0x31c"),
           "Link's position is read for a recording with none")
     check("if (hos_input_movie_link(pos, to) && !oot_put_link(c, components, to))" in lift and
-          "A64Fn change_position = a64_lookup(0x806d2530ULL);" in block(main_c, "static int oot_put_link("),
+          "return oot_put_link_turned(c, components, pos, NAN);" in block(main_c, "static int oot_put_link(") and
+          "A64Fn change_position = a64_lookup(0x806d2530ULL);" in block(main_c, "int oot_put_link_turned("),
           "HOS_INPUT_SNAP does not put Link back through his controller")
     took, call, gave = (lift.find("TryAcquireSRWLockExclusive(&cheats_lock)"), lift.find("hos_input_movie_link(pos, to)"),
                         lift.rfind("ReleaseSRWLockExclusive(&cheats_lock)"))
