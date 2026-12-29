@@ -1,0 +1,72 @@
+#version 460
+// (hookshot) The write-back's diff (vk_memory.cpp, "the write-back's diff"): a mirror's run copied back to guest memory where it
+// differs from the shadow (the pool's copy of what guest memory holds), the shadow kept the same. One workgroup a chunk of a
+// run (64 KB at most), from a table the CPU wrote. A chunk of 16-byte vectors goes a vector an invocation: a vector that
+// differs is written whole, one that does not is never written; a chunk's odd words one by one. ((Triforce, 12-04) #bug-tracker
+// "Lock on reticles randomly missing some of the reticles": a vector the GPU did not change may be older in the mirror than in
+// guest memory, a CPU write after the mirror had the page (the game's worker threads go on writing after a submission). A
+// subgroup's span written whole when any vector of it differed put the mirror's older words over such writes: the Z-target's
+// four arrows are four 256-byte particle records born 0, 4, 8 and 12 frames after the lock, and records 1 and 3, sharing a
+// 512-byte span with 0 and 2 that the effect's GPU pass changes each frame, went back to the effect heap's fill. The vector,
+// not the word, is the unit: word by word costs ~4x the write-back's GPU time.)
+// glslangValidator -V --target-env vulkan1.3 --vn WB_DIFF_COMP_SPV -o wb_diff_comp_spv.h wb_diff.comp
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_KHR_shader_subgroup_vote : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Words { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer Vecs { uvec4 v[]; };
+struct Chunk {
+    uvec2 mirror;   // (device addresses: the chunk's first byte in the mirror, the shadow and the guest memory's buffer)
+    uvec2 shadow;
+    uvec2 guest;
+    uint count;     // (16-byte vectors, or words)
+    uint vecs;      // (1: vectors, the three addresses 16-byte aligned; 0: words)
+};
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Table { Chunk c[]; };
+layout(push_constant) uniform P {
+    Table table;
+    uint count;
+    uint merge;   // ((Triforce, 12-08) 1, the default: the CPU's words since the shadow win; 0 (RX_VK_WB_DIFF_MERGE=0) as before, and the msync pass
+} pc;
+void main() {
+    const uint ci = gl_WorkGroupID.x + gl_WorkGroupID.y * 65535u;
+    if (ci >= pc.count) return;
+    const Chunk c = pc.table.c[ci];
+    if (c.vecs != 0u) {
+        Vecs m = Vecs(c.mirror), s = Vecs(c.shadow), g = Vecs(c.guest);
+        for (uint i = gl_LocalInvocationID.x; i < c.count; i += 256u) {
+            const uvec4 v = m.v[i];
+            const uvec4 old = s.v[i];
+            if (!any(notEqual(v, old))) continue;
+            if (pc.merge != 0u) {
+                // ((Triforce, 12-08) #bug-tracker "Lock on reticles randomly missing some of the reticles", still on v0.9.3.1 when
+                // targets change: the CPU re-made an arrow's record after the capture, in a vector the effect's GPU pass changed
+                // too, and the GPU's word, worked out from the old record, went over it. A word guest memory holds that the shadow
+                // does not, the CPU wrote since: it stays, as the console's later CPU write would; the GPU's words go elsewhere)
+                const uvec4 now = g.v[i];
+                const uvec4 r = mix(v, now, notEqual(now, old));
+                if (any(notEqual(r, now))) g.v[i] = r;
+                s.v[i] = r;
+                continue;
+            }
+            g.v[i] = v;
+            s.v[i] = v;
+        }
+    } else {
+        Words m = Words(c.mirror), s = Words(c.shadow), g = Words(c.guest);
+        for (uint i = gl_LocalInvocationID.x; i < c.count; i += 256u) {
+            const uint v = m.w[i];
+            const uint old = s.w[i];
+            if (v != old) {
+                const uint now = pc.merge != 0u ? g.w[i] : old;   // ((12-08) RX_VK_WB_DIFF_MERGE: a CPU word since stays)
+                if (now != old) {
+                    s.w[i] = now;
+                } else {
+                    g.w[i] = v;
+                    s.w[i] = v;
+                }
+            }
+        }
+    }
+}
