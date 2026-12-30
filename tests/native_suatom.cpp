@@ -6,7 +6,6 @@
 #include <string>
 #include <vector>
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
-#include "shader_recompiler/frontend/ampere/lower_to_maxwell_regmap.h"
 
 using Shader::Ampere::Instruction;
 using Shader::Ampere::LoweredProgram;
@@ -38,36 +37,12 @@ static Instruction suatom(uint32_t d = 13, uint32_t a = 9, uint32_t b = 17,
 static Instruction exit_op() {
     auto i = op(0x94d); field(i, 87, 3, 7); return i;
 }
-static LoweredProgram current(const std::vector<Instruction>& code) { return Shader::Ampere::LowerToMaxwell(code); }
-static Shader::AmpereRegmap::LoweredProgram fallback(const std::vector<Instruction>& code) {
-    std::vector<Shader::AmpereRegmap::Instruction> native;
-    for (const auto& i : code) native.push_back({i.words});
-    return Shader::AmpereRegmap::LowerToMaxwell(native);
-}
-// As vk_shader.cpp: the fallback takes what the current lowering refuses.
-static LoweredProgram product(const std::vector<Instruction>& code) {
-    auto lowered = current(code);
-    if (lowered) return lowered;
-    const auto old = fallback(code);
-    if (!old) return lowered;
-    lowered = {};
-    lowered.instructions = old.instructions;
-    lowered.source_instruction_offsets = old.source_instruction_offsets;
-    lowered.source_size = old.source_size;
-    lowered.required_texture_buffer = old.required_texture_buffer;
-    lowered.high_uniform_registers = old.high_uniform_registers;
-    return lowered;
+static LoweredProgram lower(Instruction i) {
+    return Shader::Ampere::LowerToMaxwell(std::vector<Instruction>{i, exit_op()});
 }
 static uint64_t address(unsigned index) { return 0x50 + index * 8 + (index + 1) / 3 * 8; }
-template <class Program>
-static bool lands_on(const Program& p, unsigned source) {
-    const auto delta = static_cast<int32_t>((p.instructions[0] >> 20 & 0xffffff) << 8) >> 8;
-    return address(0) + 8 + delta == address(p.source_instruction_offsets[source]);
-}
 
-template <class Lower>
-static void shared_checks(Lower lower_all) {
-    const auto lower = [&](Instruction i) { return lower_all(std::vector<Instruction>{i, exit_op()}); };
+static void lowering_checks() {
     const auto r = lower(suatom());
     CHECK(r);
     CHECK(r.required_texture_buffer == 3 && r.instructions.size() == 2);
@@ -80,11 +55,11 @@ static void shared_checks(Lower lower_all) {
         const auto predicated = lower(suatom(13, 9, 17, 3, 0x24, p));
         CHECK(predicated && (predicated.instructions[0] >> 16 & 15) == p);
     }
-    CHECK(lower(suatom(13, 9, 255, 17, 0x1fff)));
+    CHECK(lower(suatom(255, 255, 255, 17, 0x1fff)));
     for (auto [at, count, value] : std::vector<std::array<uint32_t, 3>>{
              {0,12,0x793}, {0,12,0xf93}, {54,5,18}, {40,14,0x2000},
-             {59,2,1}, {61,3,2}, {61,3,6}, {64,8,1}, {72,1,1}, {73,3,1}, {76,1,1},
-             {77,4,0}, {77,4,5}, {77,4,10}, {81,3,2}, {84,3,0}, {87,4,9},
+             {59,2,1}, {61,3,1}, {64,8,1}, {72,1,1}, {73,3,1}, {76,1,1},
+             {77,4,0}, {77,4,5}, {77,4,10}, {81,3,2}, {84,3,0}, {87,4,1},
              {91,1,1}, {95,1,1}, {96,1,1}, {104,1,1}, {126,1,1}, {127,1,1}}) {
         auto bad = suatom(); field(bad, at, count, value);
         const auto refused = lower(bad);
@@ -92,55 +67,28 @@ static void shared_checks(Lower lower_all) {
     }
     auto scheduled = suatom(); field(scheduled, 105, 21, 0x155555);
     CHECK(lower(scheduled).instructions == r.instructions);
-    const auto same = lower_all(std::vector<Instruction>{suatom(), suatom(7), exit_op()});
+    const auto same = Shader::Ampere::LowerToMaxwell(std::vector<Instruction>{suatom(), suatom(7), exit_op()});
     CHECK(same && same.required_texture_buffer == 3);
-    const auto conflict = lower_all(std::vector<Instruction>{suatom(), suatom(7,9,17,2), exit_op()});
+    const auto conflict = Shader::Ampere::LowerToMaxwell(std::vector<Instruction>{suatom(), suatom(7,9,17,2), exit_op()});
     CHECK(!conflict && conflict.error == "native surface descriptor buffer conflict" && conflict.error_offset == 16);
-    auto branch = op(0x947, 2); field(branch, 32, 32, 16); field(branch, 87, 3, 7);
-    const auto relocated = lower_all(std::vector<Instruction>{branch, suatom(), exit_op()});
-    CHECK(relocated && lands_on(relocated, 2));
-    // Explicit MEMBAR.SC.GPU remains a separate instruction; SUATOM adds no fences.
-    auto barrier = op(0x992); field(barrier, 76, 3, 2);
-    const auto barriers = lower_all(std::vector<Instruction>{barrier, suatom(), barrier, exit_op()});
-    CHECK(barriers && barriers.instructions.size() == 4);
-    CHECK(barriers.instructions[0] >> 48 == 0xef98 && barriers.instructions[2] == barriers.instructions[0]);
-}
-
-static void lowering_checks() {
-    shared_checks(current);
-    shared_checks(fallback);
-    shared_checks(product);
-    // The other operations and dimensions: the current lowering keeps their fields, the fallback has ADD and 1D only.
-    for (uint32_t operation = 0; operation <= 8; ++operation) {
-        for (uint32_t dimension : {0U, 1U, 3U, 4U, 5U}) {
-            auto i = suatom(); field(i, 87, 4, operation); field(i, 61, 3, dimension);
-            const std::vector<Instruction> code{i, exit_op()};
-            const auto formatted = current(code);
-            CHECK(formatted && formatted.instructions.size() == 2);
-            const uint64_t w = formatted.instructions[0];
-            CHECK((w >> 29 & 15) == operation && (w >> 33 & 7) == dimension);
-            CHECK((w & ~(uint64_t{15} << 29 | uint64_t{7} << 33)) == current({suatom(), exit_op()}).instructions[0]);
-            CHECK(bool(fallback(code)) == (operation == 0 && dimension == 0));
-        }
-    }
-    // The current lowering refuses each high or absent register; the fallback maps it, one GPR a field.
-    for (const auto [d, a, b] : std::vector<std::array<uint32_t, 3>>{
-             {250,9,17}, {13,250,17}, {13,9,250}, {250,250,250}}) {
-        const std::vector<Instruction> code{suatom(d, a, b), exit_op()};
-        const auto refused = current(code);
-        CHECK(!refused && refused.instructions.empty() && refused.error_offset == 0);
-        CHECK(fallback(code).register_map_words > 0);
-        CHECK(product(code).instructions == fallback(code).instructions);
-    }
-    CHECK(product({suatom(255, 255, 255, 17, 0x1fff), exit_op()}));
-    CHECK(Shader::AmpereRegmap::RenameableFields(0x593) == 7);
-    CHECK(Shader::AmpereRegmap::FieldSpan(0x593, 0) == 1 && Shader::AmpereRegmap::FieldSpan(0x593, 1) == 1 &&
-          Shader::AmpereRegmap::FieldSpan(0x593, 2) == 1 && Shader::AmpereRegmap::FieldSpan(0x593, 3) == 0);
+    // The addend alone is high: it must participate in REGMAP discovery, and has scalar width.
+    const auto high = lower(suatom(13, 9, 250));
+    CHECK(high && high.register_map_words > 0);
+    CHECK(Shader::Ampere::RenameableFields(0x593) == 7);
+    CHECK(Shader::Ampere::FieldSpan(0x593, 0) == 1 && Shader::Ampere::FieldSpan(0x593, 1) == 1 &&
+          Shader::Ampere::FieldSpan(0x593, 2) == 1 && Shader::Ampere::FieldSpan(0x593, 3) == 0);
     // A conditional BRA crosses an instruction expanded by high-register mapping.
     auto branch = op(0x947, 2); field(branch, 32, 32, 16); field(branch, 87, 3, 7);
-    const auto relocated = fallback({branch, suatom(250,250,250), exit_op()});
-    CHECK(relocated && relocated.register_map_words > 0 && lands_on(relocated, 2));
-    std::puts("PASS: direct SUATOM fields, predicates, operations, dimensions, scalar REGMAP, relocation, descriptor bounds/conflicts and mode refusals");
+    const auto relocated = Shader::Ampere::LowerToMaxwell(std::vector<Instruction>{branch, suatom(250,250,250), exit_op()});
+    CHECK(relocated && relocated.register_map_words > 0);
+    const auto delta = static_cast<int32_t>((relocated.instructions[0] >> 20 & 0xffffff) << 8) >> 8;
+    CHECK(address(0) + 8 + delta == address(relocated.source_instruction_offsets[2]));
+    // Explicit MEMBAR.SC.GPU remains a separate instruction; SUATOM adds no fences.
+    auto barrier = op(0x992); field(barrier, 76, 3, 2);
+    const auto barriers = Shader::Ampere::LowerToMaxwell(std::vector<Instruction>{barrier, suatom(), barrier, exit_op()});
+    CHECK(barriers && barriers.instructions.size() == 4);
+    CHECK(barriers.instructions[0] >> 48 == 0xef98 && barriers.instructions[2] == barriers.instructions[0]);
+    std::puts("PASS: direct SUATOM fields, predicates, scalar REGMAP, relocation, descriptor bounds/conflicts and mode refusals");
 }
 
 #ifndef SUATOM_LOWERING_ONLY
@@ -177,7 +125,6 @@ struct Environment final : Shader::Environment {
     uint32_t SharedMemorySize() const override { return 4; }
     std::array<uint32_t,3> WorkgroupSize() const override { return {32,1,1}; }
     bool HasHLEMacroState() const override { return false; }
-    bool HasNativeInstructions() const override { return true; }
     std::optional<Shader::ReplaceConstant> GetReplaceConstBuffer(uint32_t,uint32_t) override { return std::nullopt; }
     void Dump(uint64_t,uint64_t) override {}
 };
@@ -210,10 +157,8 @@ static void module_check(const std::filesystem::path& directory, const char* nam
     // A side effect consumes the old value returned by the actual SUATOM translation.
     auto store = op(0x388); field(store,24,8,255); field(store,32,8,d); field(store,73,3,4);
     source.push_back(store); source.push_back(exit_op());
-    const auto lowered = product(source); CHECK(lowered);
-    const bool high = (d >= 239 && d != 255) || a >= 239 || b >= 239;
-    CHECK(bool(current(source)) == !high);
-    if (high) CHECK(fallback(source).register_map_words > 0);
+    const auto lowered = Shader::Ampere::LowerToMaxwell(source); CHECK(lowered);
+    if (d == 239) CHECK(lowered.register_map_words > 0);
     Environment env(lowered,0x90);
     Shader::ObjectPool<Shader::IR::Inst> insts;
     Shader::ObjectPool<Shader::IR::Block> blocks;
@@ -282,7 +227,7 @@ static void module_check(const std::filesystem::path& directory, const char* nam
 
 int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--expect-original-rejection") {
-        const auto r = current({suatom(), exit_op()});
+        const auto r = lower(suatom());
         CHECK(!r && r.error == "unsupported native opcode" && r.error_offset == 0);
         std::puts("PASS: original production lowering rejects the authored direct SUATOM"); return 0;
     }

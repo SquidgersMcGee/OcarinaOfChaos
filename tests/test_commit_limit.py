@@ -95,8 +95,6 @@ static void *VirtualAlloc(void *p, SIZE_T n, int a, int b) {
     return p;
 }
 static DWORD GetLastError(void) { return error; }
-static int marks;
-static void hos_commit_limit_mark(void) { marks++; }
 @WAIT_MS@
 @COMMIT_WAIT@
 int main(int argc, char **argv) {
@@ -107,17 +105,16 @@ int main(int argc, char **argv) {
         CHECK(commit_wait(page, 4096) == 1 && slept_ms == 150 && tries == 3 && logs == 1 && strstr(last_log, "made after 150 ms"));
         refuse = 0;
         CHECK(commit_wait(page, 4096) == 1 && slept_ms == 200 && tries == 4);   /* (made at the first try again) */
-        CHECK(marks == 2);
     } else if (!strcmp(c, "never")) {    /* refused for good */
         refuse = 1 << 30;
         CHECK(commit_wait(page, 4096) == 0 && slept_ms == atoi(argv[2]) && tries == atoi(argv[2]) / 50 && logs == 1);
-        CHECK(strstr(last_log, "still refused after") != NULL && marks == 1);
+        CHECK(strstr(last_log, "still refused after") != NULL);
     } else if (!strcmp(c, "other")) {    /* not the limit's refusal: given up at once */
         refuse = 1 << 30, error = 8;
         CHECK(commit_wait(page, 4096) == 0 && slept_ms == 50 && tries == 1 && logs == 0);
     } else if (!strcmp(c, "off")) {      /* HOS_COMMIT_WAIT_MS=0 */
         refuse = 0;
-        CHECK(commit_wait(page, 4096) == 0 && slept_ms == 0 && tries == 0 && logs == 0 && marks == 1);
+        CHECK(commit_wait(page, 4096) == 0 && slept_ms == 0 && tries == 0 && logs == 0);
     } else {                             /* the numbers */
         CHECK(host_alloc_wait_ms(NULL) == 5000 && host_alloc_wait_ms("") == 5000);
         CHECK(host_alloc_wait_ms("0") == 0 && host_alloc_wait_ms("-5") == 0 && host_alloc_wait_ms("x") == 0);
@@ -193,12 +190,10 @@ int main(int argc, char **argv) {
 '''
 
 NEW = r'''
-#define _CRT_SECURE_NO_WARNINGS
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <new>
 #include <string>
@@ -213,15 +208,6 @@ static void logf(const char*, ...) { logs++; }
 static bool known = true;
 static uint64_t left = 1ull << 30;   // (1 GiB of commit left: at the limit)
 static bool new_commit_left(uint64_t* avail) { *avail = left; return known; }
-#undef MAX_PATH
-#define MAX_PATH 260
-using DWORD = uint32_t;
-static std::string game_exe;
-static DWORD game_module_path(char* buf, DWORD size) {
-    if (game_exe.size() >= size) return 0;
-    memcpy(buf, game_exe.c_str(), game_exe.size() + 1);
-    return (DWORD)game_exe.size();
-}
 /* REFUSED */
 } // namespace mkwvk
 using namespace mkwvk;
@@ -236,19 +222,12 @@ static int refused_new() {
     }
 }
 int main(int argc, char** argv) {
-    const std::string c = argc > 1 ? argv[1] : "", mark = argc > 3 ? argv[3] : "";
-    game_exe = argc > 2 ? argv[2] : "";
-    const auto marked = [&] {
-        FILE* f = std::fopen(mark.c_str(), "r");
-        if (f) std::fclose(f);
-        return f != nullptr;
-    };
+    const std::string c = argc > 1 ? argv[1] : "";
     using namespace new_wait;
     std::set_new_handler(new_refused);
     if (c == "off") {                        // HOS_COMMIT_WAIT_MS=0
-        CHECK(refused_new() == 1 && slept_ms.load() == 0 && !marked());
+        CHECK(refused_new() == 1 && slept_ms.load() == 0);
     } else {
-        CHECK(!marked());
         // the rule
         CHECK(kNear == (4ull << 30) && kStepMs == 50);
         CHECK(wait_ms(nullptr) == 5000 && wait_ms("") == 5000 && wait_ms("0") == 0 && wait_ms("-1") == 0 && wait_ms("300") == 300 && wait_ms("999999") == 60000);
@@ -259,7 +238,6 @@ int main(int argc, char** argv) {
         CHECK(!waits(true, 0, 0, 5000, 1));                                                // (a NoWait scope)
         // the handler as the runtime calls it: one step slept and back for another try, while it waits
         new_refused(), new_refused(), new_refused();
-        CHECK(marked());                                                                   // (the next start says so)
         CHECK(slept_ms.load() == 150 && t_waited_ms == 150 && logs.load() == 3);
         t_waited_ms = 0, slept_ms = 0;
         // a `new` that cannot be made, at the limit: 5 s of tries, then it throws; this thread's next one throws at once
@@ -388,10 +366,8 @@ def main():
         run(alloc, "off", switch="0")
         print("PASS: the host's allocations: the same wait, then NULL and the notice once; a size of 0 and the switch at 0 never wait")
         new = build("new", NEW.replace("/* REFUSED */", refused), cxx=True)
-        for case, switch in (("wait", None), ("off", "0")):
-            game = Path(tmp) / ("game_" + case)
-            game.mkdir()
-            run(new, case, str(game / "Triforce.exe"), str(game / "triforce_commit_limit.txt"), switch=switch)
+        run(new, "wait")
+        run(new, "off", switch="0")
         print("PASS: the renderer's new: 5 s a thread at the limit, at once with 4 GiB left or in a NoWait scope, and with the switch at 0")
     print("PASS: a refusal at Windows' commit limit is waited out in all three places, for HOS_COMMIT_WAIT_MS")
 

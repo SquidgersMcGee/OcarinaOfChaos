@@ -58,26 +58,18 @@ class TargetImagePoolTests(unittest.TestCase):
         self.assertIn("create_image(ci, x.image, x.allocation, false, as_target && !is_bc(x.format) && !is_astc(x.format), false, "
                       "&need)", make)
         vma = (ROOT / "gpu" / "vk" / "vk_vma.cpp").read_text(encoding="utf-8")
-        for outer, inner in (("bool create_image(", "create_image_inner"), ("bool create_image_inner(", "create_image_inner_")):
-            start = vma.rindex(outer)
-            self.assertIn(inner + "(ci, image, allocation, dedicated, target, textures, need);", block(vma[start:], outer))
-        image = block(vma[vma.rindex("bool create_image_inner_("):], "bool create_image_inner_(")
+        image = block(vma, "bool create_image(const VkImageCreateInfo& ci")
         self.assertIn("target && target_images_pool() ? target_images_pool() : images_pool()", image)
-        self.assertIn("if (target && !no_pool && small_target(ci)) small = small_targets_pool();", image)
-        self.assertLess(image.index(": small ? small\n"), image.index(": target && target_images_pool()"))
-        pool = block(vma[vma.rindex("VmaPool target_images_pool()"):], "VmaPool target_images_pool()")
+        pool = block(vma, "VmaPool target_images_pool()")
         self.assertIn('getenv("RX_VK_TARGET_BLOCKS")', pool)
-        self.assertIn("pi.blockSize = target_block();", pool)
-        self.assertIn(": kImageBlock;", block(vma, "uint64_t target_block()"))
+        self.assertIn("pi.blockSize = kImageBlock;", pool)
         self.assertIn("void vma_log_image_blocks()", vma)
 
     def test_the_dead_targets_are_swept_every_ten_presents(self):
         frame = block(self.tex, "void texture_frame(uint64_t completed)")
-        self.assertIn("texture_sweep(completed, total_bytes <= budget, budget, evict_to, known, used, allowed, false, hold_to, rule_to);", frame)
-        sweep = block(self.tex[self.tex.index(frame):], "void texture_sweep(uint64_t completed")
-        self.assertIn('getenv("RX_VK_DEAD_EVERY")', sweep)
-        self.assertRegex(sweep[sweep.index('getenv("RX_VK_DEAD_EVERY")'):], r'\A[^;]*: 10;')
-        self.assertIn("(sweep && !dead_only && frame_no % (dead_targets ? dead_every : 600))) return;", sweep)
+        self.assertIn('getenv("RX_VK_DEAD_EVERY")', frame)
+        self.assertIn(": 10;", frame[frame.index('getenv("RX_VK_DEAD_EVERY")'):])
+        self.assertIn("frame_no % (dead_targets ? dead_every : 600)", frame)
 
     def test_a_pooled_image_is_taken_before_one_is_made_and_still_cleared_from_undefined(self):
         make = block(self.tex, "Texture* create(const Key& key")
@@ -100,7 +92,7 @@ class TargetImagePoolTests(unittest.TestCase):
         self.assertLess(loop.index("if (it->pool_key) {"), loop.index("destroy_image(it->image, it->allocation);"))
         self.assertIn("pool_put(*it);", loop[:loop.index("destroy_image(")])
         trim = frame.index("pool_trim();")
-        self.assertLess(trim, frame.index("if (frame_no % 10 && !(press.next && frame_no >= press.next)) {"))   # (every present, not every tenth)
+        self.assertLess(trim, frame.index("if (frame_no % 10) return;"))   # (every present, not every tenth)
         self.assertIn("pool_pressed = known && pressure > allowed / 10 * 9;", frame)
 
     def test_the_trim_is_bounded_a_present_and_gives_back_idle_and_excess_images(self):

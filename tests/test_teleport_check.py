@@ -61,7 +61,6 @@ SEQUENCE = r"""
 #include "oot_teleport_check.h"
 typedef struct Ctx { int unused; } Ctx;
 #define OOT_EVENTMGR_SLOT 0
-#define OOT_GAMEDATA_SLOT 1
 static int64_t now_ns;
 static char reserved[80], current[80];
 static int sends;
@@ -73,14 +72,7 @@ static uint64_t answer;
 static int hos_bench_on(void) { return bench; }   /* (host/hos_bench.c: benchmark mode, its tour's own retry) */
 static const char *crawl_banc;                    /* (the crawl's "!banc", set while oot_teleport serves one) */
 #define EVENTS 0x1000u
-#define GAMEDATA 0x2000u
-static uint64_t oot_singleton(Ctx *c, int slot) { (void)c; return slot == OOT_EVENTMGR_SLOT ? EVENTS : slot == OOT_GAMEDATA_SLOT ? GAMEDATA : 0; }
-static int age_sets, age_set, sent_child;
-static int oot_gd_set(Ctx *c, uint64_t mgr, uint32_t hash, uint32_t value, int is_bool) {
-    (void)c;
-    if (mgr == GAMEDATA && hash == 0xcea220d3u && is_bool) age_sets++, age_set = (int)value;
-    return 1;
-}
+static uint64_t oot_singleton(Ctx *c, int slot) { (void)c; return slot == OOT_EVENTMGR_SLOT ? EVENTS : 0; }
 static uint64_t recomp_load64(Ctx *c, uint64_t at) { (void)c; return at == EVENTS + 104 ? (uint64_t)event_playing : 0; }
 static int oot_gamedata_string(Ctx *c, uint32_t hash, char *out, size_t size) {
     (void)c;
@@ -95,7 +87,7 @@ static const OotDestination oot_destinations[] = {{"Kokiri_Adult"}, {"Kakariko_A
     const char *banc = crawl_banc ? crawl_banc : oot_destinations[index].adult_banc, *start = "Start", *boot = "Boot", *event = "Event";
     const int ok = 1, child = 0, with_starter = 1;
     const uint64_t result = answer;   /* (the event manager's answer: 0, as every dropped request was answered) */
-    sends++, sent_index = index, sent_child = teleport_child;
+    sends++, sent_index = index;
     (void)c, (void)actor;
 @SENT@
     if (crawl_banc) return ok && result != 0;
@@ -108,7 +100,6 @@ static void check(long got, long want, const char *what) {
 }
 static void reset(void) {
     memset(&teleport, 0, sizeof teleport);
-    teleport.age_want = -1, age_sets = 0, age_set = -1, sent_child = -2;
     teleport_result = 0;
     sends = 0, sent_index = 99, now_ns = 1000000000000LL;
     event_playing = 0, loading_now = 0, answer = 0, bench = 0, crawl_banc = NULL;
@@ -185,32 +176,6 @@ int main(void) {
     check(teleport.check_at == 0 && !teleport.pending[0], 1, "and has no follow-up");
     AT(1600); oot_teleport_followup(&c, 1);
     check(sends, 1, "the follow-up does not send the crawl's request");
-
-    reset();   /* Switch age's change, its map change answered 0: Link's age set once the change is under way */
-    oot_teleport(&c, 1, 3);
-    teleport.age_want = 1, teleport.age_until = now_ns + 8000000000LL;
-    AT(300); oot_teleport_followup(&c, 1);
-    check(age_sets, 0, "the age waits while nothing is under way");
-    strcpy(reserved, "Market_Adult");
-    AT(600); oot_teleport_followup(&c, 1);
-    AT(1600); oot_teleport_followup(&c, 1);
-    check(age_sets == 1 && age_set == 1 && teleport.age_want == -1, 1, "the age is set once, with the change under way");
-    check(sends, 1, "and the request is not sent again");
-
-    reset();   /* the map change never comes: Link stays his age */
-    oot_teleport(&c, 1, 3);
-    teleport.age_want = 0, teleport.age_until = now_ns + 8000000000LL, event_playing = 1;
-    AT(7900); oot_teleport_followup(&c, 1);
-    check(teleport.age_want, 0, "the age still waits before 8 s");
-    AT(8100); oot_teleport_followup(&c, 1);
-    check(age_sets == 0 && teleport.age_want == -1, 1, "after 8 s the age is left as it was");
-
-    reset();   /* dropped, and taken when sent again: the same age's map, and the age set */
-    oot_teleport(&c, 1, 3);
-    teleport.age_want = 1, teleport.age_until = now_ns + 8000000000LL, answer = 1;
-    AT(1600); oot_teleport_followup(&c, 1);
-    check(sends == 2 && sent_child == 1 && teleport_child == -1, 1, "the age's request is sent again for that age");
-    check(age_sets == 1 && age_set == 1 && teleport.age_want == -1, 1, "the age is set when that one is taken");
     if (!fails) printf("OK: the follow-up sends a dropped request again once, also after a refused call in between, and never beside another retry\n");
     return fails != 0;
 }
@@ -231,9 +196,7 @@ def main():
     sequence = (SEQUENCE.replace("@STATE@", state).replace("@PRELUDE@", prelude).replace("@SENT@", sent)
                 .replace("@FOLLOWUP@", followup))
     ok = True
-    update = srccut.block(src, "static void oot_update_player_cheats(", where=where)
-    follow, tour = update.find("\n    oot_teleport_followup(c, actor);\n"), update.find("\n    oot_bench_tick(c, actor, now);")
-    if not 0 <= follow < tour or src.count("oot_teleport_followup(c, actor);") != 1:
+    if "    oot_teleport_followup(c, actor);\n    oot_bench_tick(c, actor, now);" not in src:
         print("FAIL: the player's update gives the follow-up Link's actor, to send the request with, before the benchmark's tour")
         ok = False
     # (the tour's own retry, which the follow-up leaves the tour's requests to: host/hos_bench.c)

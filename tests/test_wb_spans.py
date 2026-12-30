@@ -35,7 +35,6 @@ HARNESS = r'''
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <random>

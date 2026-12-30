@@ -5,26 +5,26 @@ the same, and only where a build would have taken every one of them again (gpu/v
    a commit makes the draw's the bind point's, forget leaves none; the head carries each kind's stamps exactly as desc_keep.h's
    stamps_of gives them.
 2. vk_draw.cpp's signature block (desc_sig_mode, sig_shape, desc_sig_walk, sig_sampled, sig_check), the per-binding reuse block and
-   the texture handle (handle_of, handle_is_storage_pointer, sampled_handle, sampled_live) cut out of the source and run against
-   stand-ins (tests/desc_sig_test.cpp), with a model of build_descriptors that resolves through the cut helpers in its order:
+   the texture handle (handle_of, handle_is_storage_pointer, sampled_handle) cut out of the source and run against stand-ins
+   (tests/desc_sig_test.cpp), with a model of build_descriptors that resolves through the cut helpers in its order:
    - coverage: every input and stamp the program's descriptors stand on stops a hit (a user uniform buffer's address and size, a
      storage buffer's address and size words, a texture's handle, its sampler, its slot registered anew, the samplers', a texture
-     destroyed, one left for later, a handle table's live records and its count, the next submission, a pool moved, an inline
-     update, a new recording, the banks' stage generations), and what the program does not read does not (another stage's or
-     index's buffers, an unsampled slot, a table's leftover records, bind_gen alone); a texture the GPU wrote since is read again as a build would;
+     destroyed, one left for later, the next submission, a pool moved, an inline update, a new recording, the banks' stage
+     generations), and what the program does not read does not (another stage's or index's buffers, an unsampled slot, bind_gen
+     alone); a texture the GPU wrote since is read again as a build would;
    - armed: a build that dropped one (a stream copy, an unbound buffer, no buffer at all) stands for nothing; a texture destroyed
      while its lookup ran makes the next walk differ;
    - random: 20000 draws with every one of those moved at random: each hit is a build that would have resolved nothing and given
      the writes and sampled textures the bind point holds;
    - shapes: written storage buffers, tables, the miss binding, run-time pointers, texel buffers, storage images, c19 and up,
-     compute, the mesh fallback, RenoDX's, a compute stage, a turf list: no walk;
+     compute, the mesh fallback, RenoDX's, a compute stage: no walk;
    - check, check-old: RX_VK_DESC_SIG=check counts and logs a build that is not what is pushed, by either bookkeeping;
    - on, sig-off, keep-off, keep-check: the switch, and off with the per-binding reuse off or checked.
 3. Mutations of the cut walk (each rule taken out in turn) make a case fail: the cases stand on every rule.
-4. vk_draw.cpp's draw and build_descriptors (source): the walk only for push programs outside a dump, the upscaler's second
-   recording and the world's second draw, a hit only with the last draw's program and its push state at the bind point; the
-   build's drops and buffers decide whether its signature is armed; the signature is committed only after the bind,
-   forgotten for a bind it does not stand for; the check before the push; the sampled textures read again on a hit; the build and the walk read handles through sampled_handle and
+4. vk_draw.cpp's draw and build_descriptors (source): the walk only for push programs outside a dump and the upscaler's second
+   recording, a hit only with the last draw's program and its push state at the bind point; the build's drops and buffers decide
+   whether its signature is armed; the signature is committed only after the bind, forgotten for a bind it does not stand for; the
+   check before the push; the sampled textures read again on a hit; the build and the walk read handles through sampled_handle and
    the storage buffers' words alike; the walk's bank generation is uniform_range's; the shape's storage buffer rule is the build's.
 python -I -B tests/test_desc_sig.py --headers <Vulkan include folder> [--cxx g++] [--source <vk_draw.cpp>] [--no-mutations]
 """
@@ -52,8 +52,6 @@ MUTATIONS = [
     ("(uint64_t)texture_slot_version((int)(h & 0xFFFFF)) << 32 | h", "h", "a slot registered anew"),
     ("index == 2 ? s.tex_gen[ns] : s.ssbo_gen[ns]", "s.tex_gen[ns]", "a bank's own stage generation"),
     ("d.count != 1 || d.is_written || ", "d.count != 1 || ", "a written storage buffer"),
-    ("if (Shader::IsSimTurfStorage(d)) ok = false;", "", "a turf list"),
-    ("k < live ? sampled_handle(s, st, d, k) : 0u", "live ? sampled_handle(s, st, d, k) : 0u", "a handle table's own count"),
     ("|| !info.image_descriptors.empty()", "", "a storage image"),
     ("bool ok = !p.compute && !p.fallback && !p.renodx;", "bool ok = !p.compute && !p.renodx;", "the mesh fallback"),
     ("for (const void* t : b.tex)\n        if (static_cast<const Texture*>(t)->gpu_written)", "for (const void* t : b.tex)\n        if (true)",
@@ -83,8 +81,8 @@ def before(text, a, b, why, fails):
 def check_source(source):
     fails = []
     draw = block(source, "void draw(VkCommandBuffer")
-    need("const bool sig_walked = sig_mode && p.push && !dump_on() && !pre_retarget_on && !world_second_on && desc_sig_walk(s, p, sig);" in draw,
-         "the walk is not only for push programs outside a dump, the upscaler's second recording and the world's second draw", fails)
+    need("const bool sig_walked = sig_mode && p.push && !dump_on() && !pre_retarget_on && desc_sig_walk(s, p, sig);" in draw,
+         "the walk is not only for push programs outside a dump and the upscaler's second recording", fails)
     need("const bool sig_hit = sig_walked && last_desc_valid && last_desc_prog == &p && pushed()[0].cmd == cmd &&\n"
          "                         pushed()[0].layout == p.layout && desc_sig::hit(sig_bound(), sig, &p);" in draw,
          "a hit does not need the last draw's program and its push at the bind point", fails)
@@ -106,8 +104,7 @@ def check_source(source):
     need("else if (!same_gens) sig_sampled(sig_bound(), gfx_sampled());" in draw, "a hit does not read its sampled textures again",
          fails)
     fn = block(source, "void build_descriptors(")
-    live = "const uint32_t live = sampled_live(s, st, d, p.key);"
-    need(live in fn and "const uint32_t handle = k < live ? sampled_handle(s, st, d, k) : 0u;" in fn, "the build reads a texture's handle otherwise", fails)
+    need("const uint32_t handle = sampled_handle(s, st, d, k);" in fn, "the build reads a texture's handle otherwise", fails)
     need("built_textures().clear();" in fn and "if (view && tex) built_textures().push_back(tex);" in fn,
          "the build does not say which textures it sampled", fails)
     need("const uint64_t addr = stage_cbuf_word(s, st, d.cbuf_index, off) |\n"
@@ -118,7 +115,7 @@ def check_source(source):
          "the build keeps other storage buffers than the shape takes", fails)
     sig = source[source.index("// ---- (Triforce) The whole-draw skip by the signature"):source.index("// ---- RX_VK_CHECKPOINTS")]
     walk = block(sig, "bool desc_sig_walk(")
-    need(live in walk and "const uint32_t h = k < live ? sampled_handle(s, st, d, k) : 0u;" in walk, "the walk reads a texture's handle otherwise", fails)
+    need("const uint32_t h = sampled_handle(s, st, d, k);" in walk, "the walk reads a texture's handle otherwise", fails)
     ur = block(source, "VkDescriptorBufferInfo uniform_range(")
     need("const uint64_t gen = stage_gen_off || bank_stage > 4 ? s.bind_gen : index == 2 ? s.tex_gen[bank_stage] : s.ssbo_gen[bank_stage];"
          in ur and "stage_gen_off || ns > 4 ? s.bind_gen : index == 2 ? s.tex_gen[ns] : s.ssbo_gen[ns]" in walk and
@@ -135,7 +132,7 @@ def check_source(source):
 
 def cut(source):
     handles = "template <class D>\n" + block(source, "uint32_t handle_of(const NvnState& s, const Stage& st, const D& d, uint32_t k)") + "\n" + \
-              block(source, "bool handle_is_storage_pointer(") + "\n" + block(source, "uint32_t sampled_handle(") + "\n" + block(source, "uint32_t sampled_live(")
+              block(source, "bool handle_is_storage_pointer(") + "\n" + block(source, "uint32_t sampled_handle(")
     keep = source[source.index("// ---- (Triforce) Per-binding descriptor reuse (desc_keep.h)"):source.index("void build_descriptors(")]
     words = block(source, "struct Pushed {") + ";\n" + block(source, "void write_words(") + "\n" + block(source, "void words_append(")
     sig = source[source.index("// ---- (Triforce) The whole-draw skip by the signature"):source.index("// ---- RX_VK_CHECKPOINTS")]
@@ -144,9 +141,7 @@ def cut(source):
 
 def build_and_run(a, tmp, name, handles, keep, words, sig, quiet=False):
     fixture = (ROOT / "tests" / "desc_sig_test.cpp").read_text(encoding="utf-8")
-    info = (ROOT / "gpu" / "vk" / "eden" / "shader_recompiler" / "shader_info.h").read_text(encoding="utf-8")
-    turf = info[info.index("inline constexpr u32 kSimTurfStorageBit"):info.index("struct TextureBufferDescriptor {")]
-    for mark, text in [("/* TURF */", turf), ("/* HANDLES */", handles), ("/* KEEP */", keep), ("/* WORDS */", words), ("/* SIG */", sig)]:
+    for mark, text in [("/* HANDLES */", handles), ("/* KEEP */", keep), ("/* WORDS */", words), ("/* SIG */", sig)]:
         fixture = fixture.replace(mark, text)
     cpp, exe = Path(tmp) / (name + ".cpp"), Path(tmp) / (name + ".exe")
     cpp.write_text(fixture, encoding="utf-8")

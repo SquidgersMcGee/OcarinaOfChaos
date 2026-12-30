@@ -61,15 +61,13 @@ def main():
     fixture = fixture.replace("/* PARAMS */", params).replace("/* ENUMS */", enums).replace("/* ACTUAL */", actual)
     # ((Triforce, S8) sampler_make adds the upscaler's texture LOD bias by sharpen_rules.h's rule, in the scene's draws only:
     # the real rule, the bias 0 here (no upscaler drawing) but in the scene cases, which set it)
-    fixture = fixture.replace("namespace fixture {", '#include "depth_layouts.h"\n#include "evil_hd.h"\n#include "sharpen_rules.h"\n'
-                              "namespace fixture {\nnamespace evil_hd = ::mkwvk::evil_hd;\n"
+    fixture = fixture.replace("namespace fixture {", '#include "sharpen_rules.h"\nnamespace fixture {\n'
                               "namespace sharpen_rules = ::mkwvk::sharpen_rules;\n"
                               "std::atomic<float> upscale_lod_bias{0.0f};\n", 1)
     cases = ["healthy", "host-oom", "device-oom", "unknown", "error-output", "generation-retry", "thread-retry",
              "independent", "valid-after-failure", "owner-commit", "seen-commit", "mine-commit", "failure-commit",
              "registration", "shared-thread", "concurrent", "nearest", "linear", "compare", "compare-explicit",
              "compare-pcf-off", "custom-border", "standard-border", "reduction", "compare-reduction", "anisotropy", "anisotropy-clamped",
-             "filter-row", "filter-evil-hd", "filter-evil-hd-clamped",
              "unknown-id", "force-linear", "wrap", "lod-clamp", "custom-reduction",
              "descriptor-push", "descriptor-pool", "descriptor-compute", "descriptor-old", "descriptor-whole",
              "scene-bias", "scene-clamped", "scene-off",

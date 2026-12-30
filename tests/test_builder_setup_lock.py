@@ -161,7 +161,7 @@ def lent_part(base, tag="v3"):
     part = Path(base) / "versions" / (tag + ".part")
     (part / "HookshotBuilder" / "tools" / "python").mkdir(parents=True, exist_ok=True)
     (part / "HookshotBuilder" / "tools" / "python" / "python.exe").write_bytes(b"py")
-    (part / sp.REUSED).write_text("v1\n" + os.path.join("HookshotBuilder", "tools", "python") + "\n", encoding="utf-8")
+    (part / sp.REUSED).write_text("v1\nHookshotBuilder\\tools\\python\n", encoding="utf-8")
     return part
 
 
@@ -173,7 +173,7 @@ def exercise(label, holder, folder, other):
     try:
         check(said == "1", "%s: the first one takes the folder" % label)
         t0 = time.monotonic()
-        got = child(py, "install", folder.upper() + "\\" if os.name == "nt" else folder + "/", "1500")
+        got = child(py, "install", folder.upper() + "\\", "1500")
         took = time.monotonic() - t0
         check(got.startswith("error|Another Hookshot Builder setup is installing into") and folder.lower() in got.lower(),
               "%s: a second install fails, saying so and naming the folder (%s)" % (label, got[:160]))
@@ -207,7 +207,6 @@ def main():
     check_source(src)
     py = [sys.executable, "-I", "-B", "-c", PY_CHILD]
     with tempfile.TemporaryDirectory(prefix="triforce-setup-lock-") as tmp:
-        tmp = os.path.realpath(tmp)   # (the long name: Reuse.cs's Path.GetFullPath writes out 8.3 ones, RUNNER~1)
         folders = []
 
         def fresh(name):

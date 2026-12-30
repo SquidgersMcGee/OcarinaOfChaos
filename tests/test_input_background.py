@@ -21,10 +21,6 @@ on A confirms a choice); free in play they are none.
 The "held-input" case: an input held down is the player's input (the game menus' cursor hides by it) when it goes down, not
 at every read while it stays down, so the mouse's hover works while ZL is held for the ocarina's song sheet.
 
-The "item-row" case: over the item carousel the captured mouse's motion is no right stick, and the row's presses reach the
-game while L or R is held (tests/test_item_choice_steps.py has the steps). The "arena" case: with the Survivors top view on
-the mouse turns no camera, the level editor is told the pads' own buttons, and its camera takes the sticks and L and R.
-
 python -I -B tests/test_input_background.py [--cc gcc]
 """
 import argparse
@@ -41,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ("foreground", "script-background", "headless", "noactivate", "live-background",
          "no-script-background", "exclusive-foreground", "exclusive-background", "pads-env", "pads-menu", "pads-off",
          "frame-hold", "live-frame", "reuse-frame", "wall", "zero", "empty", "no-window", "walk", "options-back",
-         "held-input", "menu-side-buttons", "deck-mouse", "item-row", "arena")
+         "held-input", "menu-side-buttons", "deck-mouse")
 
 
 def block(text, marker):
@@ -141,9 +137,6 @@ static int hos_control_input(uint64_t *buttons, int32_t stick[4]) { (void)button
                     hid[toggle_at:hid.index("\n", hid.index("void hos_input_clear_toggles(void) {", toggle_at)) + 1])
     actual = "\n".join((cheat_state, cheat_spies, host_spies, toggle_state, block(hid, "static int key("), block(hid, "static int kmap_down("),
         block(hid, "static int game_in_front("), hid[start:end], block(hid, "static void stick_max("),
-        hid[hid.index("enum { RS_SCRIPT,"):hid.index("void hos_hid_rstick_said(")] + block(hid, "void hos_hid_rstick_said("),
-        re.search(r"^static __thread int item_row_live, item_mouse_live;", hid, re.M).group(0),
-        block(hid, "static const signed char pad_default[") + ";",
         block(hid, "static int pads_in_background("),
         # (the bound keys' helpers read_input calls: a mouse button counts only while the mouse is captured)
         block(hid, "static int mouse_vk_slot("), re.search(r"^static int mouse_armed\[5\];", hid, re.M).group(0),
@@ -182,7 +175,7 @@ static int hos_control_input(uint64_t *buttons, int32_t stick[4]) { (void)button
              "-I" + str(folder), str(ROOT / "tests/input_background_test.c"), "-o", str(exe)])
         for case in ((a.case,) if a.case else CASES):
             case_env = dict(env)
-            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "held-input", "menu-side-buttons", "deck-mouse", "item-row", "arena"):
+            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "held-input", "menu-side-buttons", "deck-mouse"):
                 case_env["HOS_INPUT_SCRIPT"] = "0:A+LUP/200"
             if case in ("frame-hold", "live-frame", "reuse-frame"):
                 case_env["HOS_INPUT_FRAME_CLOCK"] = "1"

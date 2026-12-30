@@ -52,7 +52,7 @@ volatile uint64_t hos_npad_buttons;
 /* ---- the menu's side of HOS_OPT_MODCHEAT_* (gpu/vk/mod_cheat_rows.h is tested by itself) ---- */
 #include "mod_cheats_constants.inc"
 static int renderer;   /* 0: no renderer yet (rx_option answers what it is given) */
-static char row_name[128][400], row_line[128][300], incoming[400];
+static char row_name[128][64], row_line[128][300], incoming[400];
 static int row_bits[128], rows_added, rows_shown = -1, incoming_n;
 static int asks[16], asks_n;
 int rx_option(int id, int otherwise) {

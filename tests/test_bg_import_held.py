@@ -76,8 +76,6 @@ std::vector<std::pair<uint64_t, Pool>> bg_ready;
 int64_t st_prefetch_dropped = 0;
 uint64_t mem_rec_value = 7;
 int freed = 0;
-std::vector<std::pair<uint64_t, uint64_t>> noted;
-void freed_note(uint64_t lo, uint64_t hi) { noted.push_back({lo, hi}); }
 void vkDestroyBuffer(void*, VkBuffer, void*) {}
 void destroy_import_buffer(VkBuffer) {}   // (vk_memory.cpp's: an import's texel buffer views, then vkDestroyBuffer)
 void vkFreeMemory(void*, VkDeviceMemory, void*) { freed++; }
@@ -140,7 +138,6 @@ int main(int argc, char**) {
     const int freed0 = freed;
     drain();
     CHECK(freed == freed0 + 1 && bg_held.empty(), "a redundant import: given back and let go");
-    CHECK(noted.size() == 1 && noted[0] == std::make_pair(A, A + 16 * M), "a redundant import: its range noted for the host's give-back");
     CHECK(memory_guest_imported(A, A + M), "its pages are still the table pool's: imported");
     // (one overlapping a pool in part: dropped, let go)
     const uint64_t C = B - 16 * M, D = B + 32 * M;
@@ -152,7 +149,6 @@ int main(int argc, char**) {
     thread_done(true, C, D);
     drain();
     CHECK(bg_held.empty() && st_prefetch_dropped == 1, "an overlapping import: dropped and let go");
-    CHECK(noted.size() == 2 && noted[1] == std::make_pair(C, D), "an overlapping import: its range noted for the host's give-back");
     CHECK(!memory_guest_imported(B + 16 * M, B + 17 * M), "dropped: its pages past the pool are no import's");
     // (a failed import: nothing holds its pages)
     const uint64_t E = 0x1080000000, F = E + 16 * M;

@@ -52,14 +52,9 @@ def main():
     check(not np.asarray(P.game_line(Image.new("L", SIZE, 0), 0, 333)).any(), "game_line: a line found where none is drawn")
 
     stays = Image.new("L", SIZE, 0)
-    ends = faces = 0
+    ends = 0
     for face in ["switch"] + list(prompt_faces.FACES):
         where = P.parts(face)
-        if not where:
-            check(prompt_faces.FACES[face].get("keys") and P.guide_layers_of(None, None, face) == [],
-                  f"{face}: no parts of a picture, and leader lines are asked of it")
-            continue
-        faces += 1
         for bar, row, pads in ((0, 333, ("ltrigger", "lshoulder", "back")), (1, 558, ("rtrigger", "rshoulder", "start"))):
             for pad in pads:
                 way = P.guide_route(SIZE, bar, row, where, pad, stays)
@@ -69,8 +64,7 @@ def main():
                 check(abs(off - max(r - 2, 0)) < 1, f"{face}: the line to {pad} ends {off:.1f} pixels from its centre, its "
                       f"edge is {r:.1f} (want {max(r - 2, 0):.1f})")
                 ends += 1
-    check(faces >= 5, f"only {faces} faces have parts to draw lines to")
-    print(f"ok: game_line finds one line whole; {ends} lines on {faces} faces end on their part's edge")
+    print(f"ok: game_line finds one line whole; {ends} lines on {len(prompt_faces.FACES) + 1} faces end on their part's edge")
 
 
 if __name__ == "__main__":

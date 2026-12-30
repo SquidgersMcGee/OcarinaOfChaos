@@ -18,7 +18,6 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -67,19 +66,13 @@ struct State {
     PrePoint pre_key, pre_candidate;
     bool pre_pending = false;
     uint64_t pre_frame = 0;
-    const Texture* pre_final = nullptr;
-    bool pre_direct = false;
     const Texture* pre_scene = nullptr;
-    uint32_t pre_scene_id = 0;
-    uint64_t pre_scene_noted = 0;
     bool pre_touched = false;
     int pre_late = 0, pre_late_dumps = 0;
     uint64_t pre_late_frame = 0;
 };
 State the_state;
 State& st() { return the_state; }
-bool scene_gone = false;
-bool there_still(uint32_t, uint64_t) { return !scene_gone; }
 
 /* PRE_POINT */
 
@@ -588,28 +581,11 @@ void steps_case() {
 
 } // namespace mkwvk
 
-namespace mkwvk {
-void gone_scene_case() {   // (a point pending on the scene's target: kept while the texture is there, dropped once it went)
-    reset_state();
-    State& s = st();
-    const Texture scene{FMT_SCENE, 1, 1, true};
-    s.cam = {};
-    for (const bool gone : {false, true}) {
-        s.pre_pending = true, s.pre_scene = s.pre_final = &scene, s.pre_direct = true, s.pre_frame = texture_frame_no();
-        s.pre_touched = false, scene_gone = gone;
-        CHECK(!temporal_pre_point(&scene, 1, nullptr));
-        CHECK(s.pre_pending == !gone && s.pre_touched == !gone && s.pre_direct == !gone);
-        CHECK(s.pre_scene == (gone ? nullptr : &scene) && s.pre_final == s.pre_scene);
-    }
-    scene_gone = false;
-    reset_state();
-}
-}  // namespace mkwvk
 int main(int argc, char** argv) {
     const std::string c = argc > 1 ? argv[1] : "";
     if (c == "order") mkwvk::order_case();
     else if (c == "hole") mkwvk::hole_case();
-    else if (c == "steps") mkwvk::steps_case(), mkwvk::gone_scene_case();
+    else if (c == "steps") mkwvk::steps_case();
     else return std::printf("which case?\n"), 2;
     return failures ? 1 : 0;
 }

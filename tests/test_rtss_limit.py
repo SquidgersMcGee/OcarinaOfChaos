@@ -180,8 +180,8 @@ def main():
         (Path(tmp) / "pace_cut.inc").write_text(pace_cut(), encoding="utf-8")
         exe = Path(tmp) / "rtss-limit.exe"
         # (rtss_worker, the thread's loop, is left uncalled: the scenarios poll themselves)
-        subprocess.run([args.cxx, "-std=c++20", "-O1", "-Wall", "-Werror", "-Wno-error=format-truncation", "-Wno-unused-function",
-                        "-I", str(ROOT / "gpu/vk"), "-I", tmp, str(ROOT / "tests/test_rtss_limit.cpp"), "-o", str(exe)], check=True)
+        subprocess.run([args.cxx, "-std=c++20", "-O1", "-Wall", "-Werror", "-Wno-unused-function", "-I", str(ROOT / "gpu/vk"), "-I", tmp,
+                        str(ROOT / "tests/test_rtss_limit.cpp"), "-o", str(exe)], check=True)
         names = subprocess.run([str(exe), "--list"], capture_output=True, text=True, check=True).stdout.split()
         check(len(names) >= 13, "the scenarios are not listed")
         failed = []

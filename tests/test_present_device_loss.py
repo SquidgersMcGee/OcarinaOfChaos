@@ -58,7 +58,6 @@ bool fenced=false; int fence=0;   // ((Triforce) RX_VK_ACQUIRE_FENCE: the acquir
 int result=VK_SUCCESS, calls=0, reports=0, continued=0;
 struct Lost {};
 [[noreturn]] void device_lost() { ++reports; throw Lost{}; }
-template <class F> auto gpu_timed(const char*, F f) { return f(); }
 '''
     for call in CALLS:
         fixture += "template<class... A> VkResult " + call + "(A...) { ++calls; return result; }\n"

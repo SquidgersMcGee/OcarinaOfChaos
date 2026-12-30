@@ -77,18 +77,15 @@ def check_sources():
     check(init.index("code_record_load();") < init.index("mods_scan();") < init.index("code_patches_gone();"),
           "the record is not read before the mods are walked, or what is gone not said after")
     scan = block(mods, "static void mods_scan(")
-    check("code_patches(&mods[i], &refused);" in scan and "code_patches_gone" not in scan, "what is gone is only said when there is a mods folder")
+    check("code_patches(&mods[i]);" in scan and "code_patches_gone" not in scan, "what is gone is only said when there is a mods folder")
     # ((Triforce, 11-18) a mod whose code waits for a build keeps its RomFS files waiting too: its new files over the old
     # code crashed the game at its start; HOS_MODS_SPLIT=1 loads them anyway)
-    # ((Triforce, 11-25) and a mod whose code the build refused is off whole, its RomFS files and its cheats with it)
-    check("const int waits = code_patches(&mods[i], &refused);" in scan and "const int hold = waits > 0 && !split, off = refused > 0 && !split;" in scan
-          and 'const int files = hold || off ? 0 : index_romfs(dir, "", 0);' in scan and "if (!off) cheat_files(&mods[i]);" in scan and "HOS_MODS_SPLIT" in scan,
-          "a mod whose code waits for a build, or was refused by it, still has its RomFS files read")
-    check(scan.index("code_patches(&mods[i], &refused);") < scan.index("index_romfs(dir"), "the RomFS files are read before the mod's code is known")
+    check("const int waits = code_patches(&mods[i]);" in scan and "const int hold = waits > 0 && !split;" in scan
+          and 'const int files = hold ? 0 : index_romfs(dir, "", 0);' in scan and "HOS_MODS_SPLIT" in scan,
+          "a mod whose code waits for a build still has its RomFS files read")
+    check(scan.index("code_patches(&mods[i]);") < scan.index("index_romfs(dir"), "the RomFS files are read before the mod's code is known")
     check("waits += state == MOD_CODE_CHANGED || state == MOD_CODE_WAITS;" in patches and "return waits;" in patches,
           "code_patches does not say how many of a mod's patches wait")
-    check('*refused += state == MOD_CODE_REFUSED && strncmp(why, "it is for build ", 16) != 0;' in patches,
-          "code_patches does not count a mod's refused patches, those for another build of the game left out")
     check("exefs patches are left out" not in mods, "host/mods.c still says exefs patches are left out")
     # (the walk both sides make: the path under the mods folder is the mod's name, exefs, the file)
     check('out.append(("%s/exefs/%s" % (name, entry), path))' in (ROOT / "nx2" / "code_mods.py").read_text(encoding="utf-8"),
@@ -180,8 +177,6 @@ int hos_prompts_romfs(const char *key, char *out, size_t cap) { (void)key, (void
 int survivors_playing(void) { return 0; }
 int survivors_home(char *out, size_t cap, const char *sub) { (void)out, (void)cap, (void)sub; return 0; }
 uint64_t survivors_table_size(uint64_t size, const char *rel) { (void)rel; return size; }
-int hos_ini_option(const char *key, int otherwise) { (void)key; return otherwise; }
-void survivors_editor_tile_served(const char *key) { (void)key; }
 int hos_scenes_romfs(const char *key, char *out, size_t cap) { (void)key, (void)out, (void)cap; return 0; }
 int hos_prompts_font_file(const char *key, char *out, size_t cap) { (void)key, (void)out, (void)cap; return 0; }
 int main(void) {

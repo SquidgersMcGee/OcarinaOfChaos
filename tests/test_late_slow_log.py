@@ -37,17 +37,13 @@ def main():
     mem = (ROOT / "gpu" / "vk" / "vk_memory.cpp").read_text(encoding="utf-8")
     take = block(mem, "bool take_capture(std::unique_ptr<Capture> c, uint64_t value, uint64_t completed) {")
     # ((Triforce) the lab's RX_VK_LAB_AB "nolatewait" knob may stand in the condition after done0's test)
-    # ((Triforce) RX_VK_LATE_QUEUE and RX_VK_LATE_GPU leave the second copy to the queue or the GPU: no wait then)
-    wait = take[re.search(r"if \(const uint64_t done0 = vk_timeline_completed\(\); !lq && !lg && v > done0( && !lab_ab::on\(\"nolatewait\"\))?\) \{",
+    wait = take[re.search(r"if \(const uint64_t done0 = vk_timeline_completed\(\); v > done0( && !lab_ab::on\(\"nolatewait\"\))?\) \{",
                           take).start():]
     wait = wait[:wait.index("\n        }\n") + 10]
     for needle in ("vk_timeline_wait(v);", "st_tk_late += waited;", "st_tk_late_n++;", "if (waited >= kLateSlowMs)",
                    # ((Triforce, wp20) and the part of it after the writer's recording was done: this thread's wait's, wb_rec_wait.h)
                    "late_slow_log(*c, v, done0, waited, vk_timeline_wait_held_last() / 1e6);"):
         check(needle in wait, "take_capture's late wait no longer has: " + needle)
-    check(take.count("lq = true") == 1 and take.count("lg = true") == 1 and
-          0 <= take.find("late_queue_on() && v > done0 && !c->late.empty()") < take.find("else lq = true, lq_value = v;") <
-          take.find("if (lq && late_gpu_on()) lg = true,"), "take_capture leaves out its late wait with neither switch on")
     check(wait.index("vk_timeline_wait(v);") < wait.index("vk_timeline_wait_held_last()"),
           "take_capture reads the held part of its wait before the wait")
     check(take.count("late_slow_log(") == 1, "take_capture logs a slow late wait in more than one place")

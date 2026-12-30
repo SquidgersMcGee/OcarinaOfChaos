@@ -1,6 +1,6 @@
 // The whole-draw skip by the signature of a draw's descriptor inputs (gpu/vk/desc_sig.h): vk_draw.cpp's sig block (desc_sig_mode,
 // sig_shape, desc_sig_walk, sig_sampled, sig_check), the per-binding reuse it stands on (the block before build_descriptors) and the
-// handle a texture is read with (handle_of, handle_is_storage_pointer, sampled_handle, sampled_live), cut into the placeholders below by
+// handle a texture is read with (handle_of, handle_is_storage_pointer, sampled_handle), cut into the placeholders below by
 // tests/test_desc_sig.py, against stand-ins for what they read. A model of build_descriptors resolves a program's descriptors through
 // the cut helpers in its order (kept_uniform, the storage buffers' take and buf_keep, kept_texture with sampled_handle), counting the
 // lookups; a draw is the walk, then a build (always: what it gives is what a skip would have kept), then the bind point's signature
@@ -21,7 +21,6 @@
 #include <tuple>
 #include <vector>
 
-#include "depth_layouts.h"
 #include "desc_keep.h"
 #include "desc_sig.h"
 
@@ -48,11 +47,9 @@ namespace Shader {
 enum class TextureType { Color2D };
 struct ConstantBufferDescriptor { uint32_t index, count; };
 struct StorageBufferDescriptor { uint32_t cbuf_index, cbuf_offset, count; bool is_written; };
-using u32 = uint32_t;
-/* TURF */
 struct TextureDescriptor {
     TextureType type = TextureType::Color2D;
-    bool is_depth = false, has_secondary = false, shift_single_word = false;
+    bool is_depth = false, has_secondary = false;
     uint32_t cbuf_index = 2, cbuf_offset = 0, shift_left = 0, secondary_cbuf_index = 0, secondary_cbuf_offset = 0,
              secondary_shift_left = 0, count = 1, size_shift = 3, handle_program = ~0U;
 };
@@ -95,7 +92,6 @@ struct World {
     std::map<uint32_t, uint32_t> version;                          // (a slot's)
     std::map<std::tuple<int, uint32_t, uint32_t>, uint32_t> cbuf;   // (stage, bank, offset) -> word
     bool sampler_fail = false, overlay = false, unbound = false, move_destroy = false;
-    uint32_t table_live = 2;   // (a handle table's own count of records)
     int views = 0, samplers = 0, uniforms = 0, binds = 0;
     uint64_t at = 0x100;
     uint64_t bias = 0;   // (what the next lookups answer otherwise with the same inputs)
@@ -105,9 +101,6 @@ Texture textures[16];
 thread_local bool view_slot_known = true;
 thread_local bool upload_defer_ok = false;
 thread_local bool draw_may_defer = true;   // ((Triforce, redrawn.h) set by vk_draw.cpp draw: may this draw leave textures)
-// ((Triforce) vk_draw.cpp guard_depth_comparison: a depth comparison of a view whose format has none; none here)
-thread_local VkFormat last_view_format = VK_FORMAT_UNDEFINED;
-void guard_depth_comparison(VkImageView&, Texture*&, VkFormat, uint32_t) {}
 bool texture_owes(const Texture*) { return false; }   // ((Triforce) no texture here still owes bytes)
 uint32_t texture_slot_version(int slot) { return w.version[(uint32_t)slot]; }
 uint64_t sampler_registrations_generation() { return w.samp; }
@@ -120,8 +113,7 @@ uint32_t stage_cbuf_word(const NvnState&, const Stage& st, uint32_t index, uint3
     const auto it = w.cbuf.find({st.nvn_stage, index, offset});
     return it == w.cbuf.end() ? 0 : it->second;
 }
-uint32_t stage_handle(const NvnState& s, const Stage& st, uint32_t, uint32_t k) { return stage_cbuf_word(s, st, 9, k * 8); }
-uint32_t stage_handle_table_live(const NvnState&, const Stage&, uint32_t, uint32_t count, uint64_t) { return std::min(w.table_live, count); }
+uint32_t stage_handle(const NvnState&, const Stage&, uint32_t, uint32_t) { return 0; }
 VkImageView texture_view_of(uint32_t h, VkImageViewType vt, ViewUse use, VkFormat, Texture** tex) {
     CHECK(use == ViewUse::Sample);
     w.views++;
@@ -244,9 +236,8 @@ Built build(const NvnState& s, const Program& p) {
             x.dstBinding = binding++, x.descriptorCount = c.count, x.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             const size_t first = d.imgs.size(), jb = jn;
             jn += c.count;
-            const uint32_t live = sampled_live(s, st, c, p.key);
             for (uint32_t k = 0; k < c.count; k++) {
-                const uint32_t h = k < live ? sampled_handle(s, st, c, k) : 0u;
+                const uint32_t h = sampled_handle(s, st, c, k);
                 Texture* tex = nullptr;
                 VkImageView view = VK_NULL_HANDLE;
                 const VkSampler smp = kept_texture(kp, jb + k, h, VK_IMAGE_VIEW_TYPE_2D, c.is_depth, false, false, &view, &tex);
@@ -285,10 +276,7 @@ void make_program() {
     Shader::TextureDescriptor a, ptr;
     a.cbuf_index = 2, a.cbuf_offset = kFsTex, a.count = 2;
     ptr.cbuf_index = 5, ptr.cbuf_offset = 0;   // (where the storage buffer keeps its address: no handle, the dummy)
-    Shader::TextureDescriptor table;
-    table.handle_program = 0, table.count = 3;
-    fs.info.texture_descriptors = {a, ptr, table};
-    for (uint32_t k = 0; k < 3; k++) w.cbuf[{1, 9, k * 8}] = (0x127 + k) | 7u << 20;
+    fs.info.texture_descriptors = {a, ptr};
     prog.stages = {vs, fs};
     s.ubo[0][0] = {0x12340000, 0x100};
     s.ubo[1][1] = {0x56780000, 0x40};
@@ -297,7 +285,7 @@ void make_program() {
     w.cbuf[{1, 2, kFsTex}] = 0x124 | 7u << 20, w.cbuf[{1, 2, kFsTex + 8}] = 0x125 | 7u << 20;
     w.cbuf[{0, 3, kSsboAt}] = 0x00500000, w.cbuf[{0, 3, kSsboAt + 4}] = 0x10, w.cbuf[{0, 3, kSsboAt + 8}] = 0x400;
     w.cbuf[{1, 5, 0}] = 0x00700000, w.cbuf[{1, 5, 4}] = 0x10, w.cbuf[{1, 5, 8}] = 0x200;
-    for (uint32_t slot : {0x123u, 0x124u, 0x125u, 0x126u, 0x127u, 0x128u, 0x129u}) w.version[slot] = 1;
+    for (uint32_t slot : {0x123u, 0x124u, 0x125u, 0x126u}) w.version[slot] = 1;
     pushed()[0].cmd = handle<VkCommandBuffer>(0xc0), pushed()[0].layout = prog.layout;
 }
 
@@ -413,10 +401,6 @@ int coverage() {
     moved("the fragment stage's textures (its c2)", [] { s.tex_gen[1]++; }, true);
     moved("the fragment stage's storage buffers (no c0 read)", [] { s.ssbo_gen[1]++; }, false);
     moved("another stage's textures", [] { s.tex_gen[3]++; }, false);
-    moved("a handle table's live record", [] { w.cbuf[{1, 9, 8}] = 0x12a | 7u << 20; }, true);
-    moved("a handle table's leftover record", [] { w.cbuf[{1, 9, 16}] = 0x12b | 7u << 20; }, false);
-    moved("a leftover record's slot registered anew", [] { w.version[0x12b]++; }, false);
-    moved("a handle table's count", [] { w.table_live = 3; }, true);
     // (the handle read where a storage buffer keeps its address: none in the fragment stage, whatever the word)
     const uint32_t word = w.cbuf[{1, 5, 0}];
     CHECK(sampled_handle(s, prog.stages[1], prog.stages[1].info.texture_descriptors[1], 0) == 0 && word);
@@ -522,7 +506,6 @@ int shapes() {
     refused("a written storage buffer", [](Program& p) { p.stages[0].info.storage_buffers_descriptors[0].is_written = true; });
     refused("a storage buffer table", [](Program& p) { p.stages[0].info.storage_buffers_descriptors[0].count = 3; });
     refused("the miss binding", [](Program& p) { p.stages[0].info.storage_buffers_descriptors.push_back({0, 0xff0, 1, false}); });
-    refused("a turf list", [](Program& p) { p.stages[0].info.storage_buffers_descriptors[0] = {0, Shader::SimTurfStorageOffset(0x40, false, false), 1, false}; });
     refused("pointers picked at run time", [](Program& p) { p.stages[1].info.native_global_bounds = true; });
     refused("a texel buffer", [](Program& p) { p.stages[1].info.texture_buffer_descriptors.resize(1); });
     refused("a storage texel buffer", [](Program& p) { p.stages[1].info.image_buffer_descriptors.resize(1); });

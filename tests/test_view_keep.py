@@ -63,26 +63,9 @@ def check_source(tex, draw, header, dev):
     in_order("vk_texture.cpp compact_step", compact,
              ["t->views.clear();", "t->image = image;", "views_gone.went(t->id);",
               "destroy_gen++;   // (what was resolved to the moved textures' views is stale)"])
-    # (Evil HD's texture pack: a texture's look changes between the game's image and the pack's. Each such texture is recorded in
-    # the loop, and the generation moves once after it)
-    pack_frame = block(tex, "void frame() {\n    const uint64_t f = frame_no.fetch_add(")
-    in_order("vk_texture.cpp texpack::frame", pack_frame,
-             ["r.first->pack_state = 3;", "views_gone.went(r.first->id);", "any = true;", "t->pack_state = 3;", "views_gone.went(t->id);",
-              "any = true;", "if (any) destroy_gen++, "])
-    pack_pressure = block(tex, "void texpack_pressure(bool known, uint64_t pressure, uint64_t allowed, uint64_t /*live_pct*/) {")
-    in_order("vk_texture.cpp texpack_pressure", pack_pressure,
-             ["for (Texture* t : held) {", "views_gone.went(t->id);", "texpack_gone(*t);", "n++;", "if (!n) return;", "destroy_gen++;"])
-    pack_tick = block(tex, "void texpack_tick() {")
-    in_order("vk_texture.cpp texpack_tick", pack_tick,
-             ["if (kv.second && kv.second->pack_state != 1) views_gone.went(kv.second->id);", "destroy_gen++;",
-              "views_gone.went(kv.second->id), any = true;", "texpack_gone(*kv.second)", "if (any) destroy_gen++, "])
-    pack_gone = block(tex, "void texpack_gone(Texture& tex) {")
-    if tex.count("texpack_gone(*") != 2 or tex.count("texpack_gone(tex);") != 1 or tex.count("texpack_gone(") != 5:
-        raise SystemExit("vk_texture.cpp lets a pack image go (texpack_gone) outside destroy_later, texpack_pressure and texpack_tick")
     # (no other move of the generation than those and the frame's for the dummy's looks, which are looks of no texture)
     functions = {"destroy_later": block(tex, "void destroy_later(Texture& tex) {"),
                  "bc1_retype": block(tex, "bool bc1_retype(Texture& x, const char* why) {"), "compact_step": compact,
-                 "texpack::frame": pack_frame, "texpack_pressure": pack_pressure, "texpack_tick": pack_tick, "texpack_gone": pack_gone,
                  "texture_frame": block(tex, "void texture_frame(uint64_t completed) {")}
     if tex.count("destroy_gen++") != sum(f.count("destroy_gen++") for f in functions.values()):
         raise SystemExit("vk_texture.cpp moves destroy_gen in a function the views' record does not know (view_keep.h)")
@@ -93,7 +76,7 @@ def check_source(tex, draw, header, dev):
         total = tex.count(needle)
         known = sum(f.count(needle) for k, f in functions.items() if k != "texture_frame")
         if total != known:
-            raise SystemExit("vk_texture.cpp lets a texture's views go (%s) outside destroy_later, bc1_retype, compact_step and texpack_gone" % needle)
+            raise SystemExit("vk_texture.cpp lets a texture's views go (%s) outside destroy_later, bc1_retype and compact_step" % needle)
     need("vk_texture.cpp", tex, ["texture_gone::Record views_gone;",
                                  "return views_gone.went_since(since, out, now);"])
     need("vk_texture.h", header, ["bool texture_views_gone_since(uint64_t since, std::vector<uint32_t>& out, uint64_t* now);"])
@@ -104,7 +87,7 @@ def check_source(tex, draw, header, dev):
               "fn(h.destroy_gen, h.id, h.stable)", "texture_views_gone_since, view_gone()",
               "handle_hits().find(key)", "it->second.destroy_gen == dgen",
               "const bool stable = view && tex && !(want == VK_IMAGE_VIEW_TYPE_3D && tex->type != VK_IMAGE_TYPE_3D);",
-              "tex ? tex->id : 0u, view ? last_view_format : VK_FORMAT_UNDEFINED,", "use == ViewUse::Sample || use == ViewUse::Storage, known, stable};"])
+              "tex ? tex->id : 0u, use == ViewUse::Sample || use == ViewUse::Storage, known, stable};"])
     need("vk_draw.cpp", draw, ['#include "view_keep.h"', "thread_local view_keep::Pass view_pass;",
                                "view_keep::wanted(getenv(\"RX_VK_VIEW_KEEP\"))"])
     need("docs/development.md", dev, ["`RX_VK_VIEW_KEEP=0`"])
@@ -128,14 +111,6 @@ def source_mutations(tex, draw, header, dev):
          lambda t, d: (t.replace("void texture_released(const nvn_tex* t) {\n", "void texture_released(const nvn_tex* t) {\n    by_gpu.begin()->second->views.clear();\n", 1), d)),
         ("a new move of the generation",
          lambda t, d: (t.replace("void texture_released(const nvn_tex* t) {\n", "void texture_released(const nvn_tex* t) {\n    destroy_gen++;\n", 1), d)),
-        ("a pack file read records nothing",
-         lambda t, d: (t.replace("        t->pack_state = 3;\n        views_gone.went(t->id);\n", "        t->pack_state = 3;\n", 1), d)),
-        ("the pack's images let go record nothing",
-         lambda t, d: (t.replace("        views_gone.went(t->id);\n        texpack_gone(*t);\n", "        texpack_gone(*t);\n", 1), d)),
-        ("the pack turned on or off records nothing",
-         lambda t, d: (t.replace("views_gone.went(kv.second->id), any = true;", "any = true;", 1), d)),
-        ("a new place lets a pack image go",
-         lambda t, d: (t.replace("void texture_released(const nvn_tex* t) {\n", "void texture_released(const nvn_tex* t) {\n    texpack_gone(*by_gpu.begin()->second);\n", 1), d)),
         ("a 3D copy's look counted stable",
          lambda t, d: (t, d.replace(" && !(want == VK_IMAGE_VIEW_TYPE_3D && tex->type != VK_IMAGE_TYPE_3D);", ";", 1))),
         ("the pass after the look is read",

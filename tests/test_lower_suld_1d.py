@@ -2,8 +2,8 @@
 
 Seventeen of OoT's compute programs stopped at it as "native formatted surface load mode": the lowering took only 2D,
 2D_ARRAY and 3D. 1D is Maxwell SULD.P with dimension code 0 and one coordinate register, which the Maxwell frontend
-already reads as a Color1D image (and the back end binds as VK_IMAGE_VIEW_TYPE_1D). 1D_BUFFER lowers the same way with
-dimension code 1. 1D_ARRAY is not seen in the game and stays refused.
+already reads as a Color1D image (and the back end binds as VK_IMAGE_VIEW_TYPE_1D). 1D_BUFFER and 1D_ARRAY are not seen
+in the game and stay refused.
 python -I -B tests/test_lower_suld_1d.py [--cxx clang++]
 """
 import argparse
@@ -22,12 +22,12 @@ FIXTURE = r'''#include <cstdint>
 #include <algorithm>
 #include <string>
 #include <vector>
-#include "lower_ampere.h"
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 using Shader::Ampere::Instruction;
 static Instruction insn(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { Instruction i{}; i.words[0] = a; i.words[1] = b; i.words[2] = c; i.words[3] = d; return i; }
 static const Instruction exit_insn = insn(0x0000794d, 0, 0x03800000, 0x000fea00);   // EXIT
-static Shader::Ampere::LoweredProgram lower(Instruction i) { return lower_product(std::vector<Instruction>{i, exit_insn}); }
+static Shader::Ampere::LoweredProgram lower(Instruction i) { return Shader::Ampere::LowerToMaxwell(std::vector<Instruction>{i, exit_insn}); }
 // Maxwell SULD.P Rd, [Ra], dimension, channel mask, the descriptor at its offset in the bound buffer
 static uint64_t suld(uint32_t d, uint32_t a, uint32_t channels, uint32_t dimension, uint32_t offset) {
     return 0xeb00000000000000ULL | (7ULL << 16) | d | (uint64_t{a} << 8) | (uint64_t{channels} << 20) |
@@ -57,13 +57,8 @@ int main() {
         CHECK(std::find(r.instructions.begin(), r.instructions.end(), suld(0, 254, 1, 0, 0x10)) != r.instructions.end());
         CHECK(!lower(insn(0xff007b97, 0x00001000, 0x001e0100, 0x000f6200)));
     }
-    {   // 1D_BUFFER (code 1)
-        const auto r = lower(insn(0x00007b97, 0x20001000, 0x001e0100, 0x000f6200));
-        CHECK(r);
-        CHECK(r.instructions.size() >= 1 && r.instructions[0] == suld(0, 0, 1, 1, 0x10));
-        CHECK(!lower(insn(0xff007b97, 0x20001000, 0x001e0100, 0x000f6200)));
-    }
-    // 1D_ARRAY (code 2) is still refused
+    // 1D_BUFFER and 1D_ARRAY (codes 1 and 2) are still refused
+    CHECK(!lower(insn(0x00007b97, 0x20001000, 0x001e0100, 0x000f6200)));
     CHECK(!lower(insn(0x00007b97, 0x40001000, 0x001e0100, 0x000f6200)));
     std::printf("PASS: SULD.P on a 1D surface lowers to Maxwell SULD.P.1D\n");
 }
@@ -80,7 +75,6 @@ def main():
         cpp.write_text(FIXTURE, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wno-everything" if "clang" in a.cxx else "-w",
                         "-I" + str(ROOT / "gpu" / "vk" / "eden"), "-I" + str(ROOT / "gpu" / "vk" / "compat"),
-                        "-I" + str(ROOT / "tests"),
                         str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

@@ -74,10 +74,9 @@ static std::mutex wb_pages_mu;
 PageMarks wb_marks;
 /* WBENV */
 /* WBSPANS */
-struct WbRun { uint64_t lo, hi, value, batch; };
+struct WbRun { uint64_t lo, hi, value; };
 static std::vector<WbRun> wb_runs_recent;
 static uint64_t wb_runs_lost = 0;
-static std::atomic<uint64_t> wb_batch_now{0};
 static uint64_t vk_timeline_completed() { return ~0ull; }
 /* WBNOTE */
 /* WBVALUE */
@@ -306,7 +305,7 @@ def read_sources():
     if "if (it->second != &t && it->second->vw_listed) {" not in forget or texture.count("vw[t.gpu]") != 2:
         fail("vk_texture.cpp: vw gains an entry for a texture vw_note did not list (vw_forget puts back listed ones only)")
     quick = block(replay, "int invalidate_quick(uint64_t gpu, uint64_t size) {")
-    ordered(quick, ['getenv("RX_VK_INVALIDATE_WAIT_SIZES") != nullptr;', "if (sizes) return 0;", 'inv_quick::on(getenv("RX_VK_INVALIDATE_QUICK"), getenv("RX_VK_LOG_INVALIDATE"),', 'getenv("RX_VK_LOG_READBACK"), getenv("RX_VK_INVALIDATE_WAIT"));',
+    ordered(quick, ['inv_quick::on(getenv("RX_VK_INVALIDATE_QUICK"), getenv("RX_VK_LOG_INVALIDATE"),', 'getenv("RX_VK_LOG_READBACK"), getenv("RX_VK_INVALIDATE_WAIT"));',
                     "if (!asked) return 0;", 'if (!lab_ab::on("noinvq")) {',
                     "const uint64_t ticket = fence_poll_fast_on() ? order_ticket.load(std::memory_order_seq_cst) : 0;",
                     "l.ticket_pending = sync_order_mu.left.load(std::memory_order_acquire) < ticket;",
@@ -324,7 +323,7 @@ def read_sources():
                   "if (!off && (v0 = memory_writeback_value(host->gpu_guest(gpu), size, &ever), ever)) {",   # (SYNC-19 keeps the value)
                   'static const bool always = getenv("RX_VK_INVALIDATE_WAIT") != nullptr;', "if (!size) return;",
                   "if (!texture_gpu_written_in(gpu, size)) {", "if (!replay_behind()) return;",
-                  "if (!always && !sized && !tex_pages_any(gpu, size)) return;"],
+                  "if (!always && !tex_pages_any(gpu, size)) return;"],
             "vk_replay.cpp invalidate() no longer returns without waiting where invalidate_quick says it does: bring the rule up to it")
     head = inv[:inv.index("if (!off && (v0 = memory_writeback_value(")]
     for call in ("wait_queue_empty()", "sync_settle()", "wait_value(", "wait_recorded("):

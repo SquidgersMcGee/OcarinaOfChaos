@@ -83,12 +83,6 @@ bool fsr3_wanted() { return false; }
 bool fsr3_native() { return false; }
 static int n64_front = 0;   // ((Triforce, N64 Classic) vk_n64.cpp n64_in_front: the preset while its 3D pass draws, 0 none)
 int n64_in_front() { return n64_front; }
-static int evil = 0;   // (Evil HD: on, and no scene depth here for its ambient occlusion)
-int evil_hd_now() { return evil; }
-bool temporal_ao_camera(uint32_t, uint32_t, TemporalAoCamera*) { return false; }
-VkImageLayout depth_read_layout() { return VK_IMAGE_LAYOUT_GENERAL; }
-void DepthLayoutScope::begin(VkCommandBuffer, const Texture*, VkImageLayout, bool) {}
-void DepthLayoutScope::end() {}
 static uint64_t frame_no = 10;
 uint64_t texture_frame_no() { return frame_no; }
 VkResult shared_cache_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* out) {
@@ -103,7 +97,7 @@ static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want) {
         if ((bits >> i & 1) && (dev.memory.memoryTypes[i].propertyFlags & want) == want) return i;
     return UINT32_MAX;
 }
-bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& allocation, bool, bool, bool, ImageNeed*) {
+bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& allocation, bool, bool, bool) {
     if (vkCreateImage(dev.device, &ci, nullptr, &image) != VK_SUCCESS) return false;
     VkMemoryRequirements req{};
     vkGetImageMemoryRequirements(dev.device, image, &req);
@@ -249,12 +243,6 @@ static int logic(const char* env) {
     CHECK(aa_leave_out(ar::kEdgesKey) && aa_leave_out(ar::kWeightsKey));
     n64_front = 0, frame_no++;
     CHECK(aa_asked() && !aa_leave_out(ar::kEdgesKey) && aa_mode() == ar::GAME);
-    CHECK(!aa_asked() && aa_state() == ar::QUIET);
-    // Evil HD: SMAA Ultra over the row, and the row's again when it goes off
-    evil = 1, frame_no++;
-    CHECK(aa_asked() && aa_mode() == ar::SMAA);
-    evil = 0, frame_no++;
-    CHECK(aa_asked() && aa_mode() == ar::GAME);
     CHECK(!aa_asked() && aa_state() == ar::QUIET);
     // FXAA with none of the game's compositions met for a minute (another game version): said once in the log, and to the row
     opts.aa = ar::FXAA;

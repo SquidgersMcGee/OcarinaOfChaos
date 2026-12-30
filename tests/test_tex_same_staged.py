@@ -14,7 +14,7 @@ texture page that is not late: into the staging, and the buffer from there; any 
 
 And reads the source: the compare reads cap_page_bytes(*c, c->slots[i]) after cap_ready, the buffer only in the lab
 knob's phases; the other reads of the capture buffer in take_capture are the three known ones (two of late pages, one of
-unstaged pages), each marked, and two logs that are off unless RX_VK_LOG_LATE_RANGE is set; the first uncached buffer is logged; the lab's switch and the switches table.
+unstaged pages), each marked; the first uncached buffer is logged; the lab's switch and the switches table.
 
     python -I -B tests/test_tex_same_staged.py [--cxx clang++]
 """
@@ -150,21 +150,10 @@ def main():
         at = take.index(text)
         note = take[take.rindex("// ((Triforce, 11-22, MEM-39)", 0, at):at]
         check(mark in note and note.count("\n") <= 2, "take_capture: the read %r is not marked (%s)" % (text, mark))
-    # (two logs of the late pages, both off unless RX_VK_LOG_LATE_RANGE is set)
-    logs = [
-        ("const uint32_t* cw = (const uint32_t*)((const uint8_t*)c->map + i * 4096);", "if (trace_on() && c->map)\n"),
-        ("const uint32_t* cw = (const uint32_t*)((const uint8_t*)c->map + (uint64_t)i * 4096);",
-         "if (lr.second && g >= lr.first && g < lr.second && lr_n.fetch_add(1) < 400) {\n"),
-    ]
-    for text, gate in logs:
-        check(take.count(text) == 1 and take.count(gate) == 1 and 0 < take.index(text) - take.index(gate) < 400,
-              "take_capture: the log's read %r is not there once behind its switch" % text)
-    check('getenv("RX_VK_LOG_LATE_RANGE") != nullptr' in block(mem, "bool trace_on() {") and
-          'if (const char* e = getenv("RX_VK_LOG_LATE_RANGE")) {' in take, "the late pages' logs are not off unless RX_VK_LOG_LATE_RANGE is set")
     # (reads: a (const uint8_t*) view of the buffer. The writes, the late pages' second copies, cast to (uint8_t*))
     n_reads = take.count("(const uint8_t*)c->map")
-    check(n_reads == len(reads) + len(logs) + 1, "take_capture reads the capture buffer in %d places, not the %d known ones, the %d logs and the lab knob's"
-          % (n_reads, len(reads), len(logs)))
+    check(n_reads == len(reads) + 1, "take_capture reads the capture buffer in %d places, not the %d known ones and the lab knob's"
+          % (n_reads, len(reads)))
     check("c.map" not in take.replace("f.map", ""), "take_capture reads a capture's map some other way")
 
     # the first uncached buffer is logged, the lab's switch

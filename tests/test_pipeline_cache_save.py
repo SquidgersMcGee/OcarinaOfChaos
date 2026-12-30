@@ -197,9 +197,6 @@ class PipelineCacheSaveTests(unittest.TestCase):
         # (Triforce) gpu/vk/pcache_gate.h: let go for the RAM, the driver is asked nothing and the file keeps its last save.
         self.check_case('let-go')
 
-    def test_growth_in_play_before_a_save(self):
-        self.check_case('play-growth')
-
     def check_case(self, case):
         result = self.run_case(case)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

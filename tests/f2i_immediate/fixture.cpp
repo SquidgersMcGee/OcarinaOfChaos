@@ -13,7 +13,7 @@
 #include <spirv/unified1/spirv.hpp>
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
 #include "shader_recompiler/environment.h"
-#include "../lower_ampere.h"
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #include "shader_recompiler/frontend/maxwell/decode.h"
 #include "shader_recompiler/frontend/maxwell/translate/impl/impl.h"
 #include "shader_recompiler/ir_opt/passes.h"
@@ -35,7 +35,7 @@ static Native instruction(u32 op, u32 dest, u32 source, u32 flags, u32 pred = 7)
 }
 static Ampere::LoweredProgram lower(Native i) {
     const std::array code{i, instruction(0x94d, 0, 0, 0x03800000)};
-    return lower_product(code);
+    return Ampere::LowerToMaxwell(code);
 }
 
 struct FixtureEnvironment final : Shader::Environment {
@@ -237,7 +237,7 @@ static void check_value(const std::filesystem::path& output, const char* what, N
                         u32 expected) {
     constexpr u32 dest = 13;
     const std::array code{native, instruction(0x94d, 0, 0, 0x03800000)};
-    const auto lowered = lower_product(code);
+    const auto lowered = Ampere::LowerToMaxwell(code);
     CHECK(lowered);
     ObjectPool<IR::Inst> pool;
     IR::Block block{pool};

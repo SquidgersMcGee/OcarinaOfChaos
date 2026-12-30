@@ -34,11 +34,9 @@ def main():
     globals_and_setup = source[start:source.index("void image_barrier(", start)]
     gate = "if (src && (dev.offscreen || shots) && offscreen_init())"
     assert gate in source
-    head = "if (dev.offscreen || interpolated) return;\n    smooth_mine = true;\n"
-    assert source.count(head) == 1
-    tail = source[source.index(head):]
-    tail = tail[:tail.index("\n}\n")]
-    assert "\n    present_image(src, sw, sh, crop, direct_view);\n" in tail and tail.endswith("\n    smooth_mine = false;")
+    tail = ("if (dev.offscreen || interpolated) return;\n    smooth_mine = true;\n    present_image(src, sw, sh, crop, direct_view);\n"
+            "    smooth_mine = false;")
+    assert tail in source
     png = block(source, "uint32_t crc32(") + "\n" + block(source, "bool write_png(")
     template = (ROOT / "tests/capture_dimensions_test.cpp").read_text(encoding="utf-8")
     fixture = template.replace("/* SETUP */", globals_and_setup).replace("/* GATE */", gate)

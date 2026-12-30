@@ -188,8 +188,7 @@ def main():
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     sites = backend[backend.index("static float host_wide_menus("):backend.index("int hos_mouse_pointer(")]
     menu = (ROOT / "host/oot_menu.c").read_text(encoding="utf-8")
-    assert menu.count("\n#else\n") == 1, "host/oot_menu.c: not two halves"
-    windows, other = menu.split("\n#else\n")
+    windows, other = menu.split("#else\n/* Not Windows:", 1)
     assert "oot_menu_screen_tick(peek64(screen));" in windows and "oot_menu_screen_tick(vt);" in other, \
         "host/oot_menu.c: a half does not tell the menu screens' classes"
     for name, value in (("OPTIONS_SCREEN_VTABLE", "0x84c0f108ULL"),):

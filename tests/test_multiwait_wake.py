@@ -260,9 +260,8 @@ def main():
                      "malloc", "calloc", "realloc", "free", "memset", "memcpy", "memmove", "getenv", "hos_now_ns", "offsetof"}
     not_calls = {"if", "for", "while", "switch", "return", "sizeof", "case", "SLEEP_LETS_MW_LOCK_GO"}
 
-    def code_of(s):   # (comments and strings blanked: words in them are not calls)
-        return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'',
-                      lambda m: '""' if m.group(0)[0] in "\"'" else " ", s, flags=re.S)
+    def code_of(s):   # (comments blanked: words in them are not calls)
+        return re.sub(r"/\*.*?\*/|//[^\n]*", " ", s, flags=re.S)
 
     def lookup_graph_unsafe(text):
         defs = {}   # (every definition of a name, e.g. one per platform behind #if, is followed)

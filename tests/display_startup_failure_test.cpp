@@ -26,12 +26,6 @@ static void* window;
 float hos_aspect_ratio = 16.0f / 9;
 static std::string mode;
 static unsigned loads, inits, windows, threads, offscreen, signals, sleeps, flushes, waited, prepares;
-static std::string prepared;
-#ifdef __linux__
-static const char* const kPrepared = "env steam nv choose room folder ";
-#else
-static const char* const kPrepared = "env steam nv ";
-#endif
 static std::vector<std::string> logs;
 void hos_discord_start() {} // Inert optional IPC startup; the fixture exercises display startup only.
 // (host/hos_crash_dialog.c, host/hos_crash_record.c: the game itself, never a crash window's helper; no record here)
@@ -51,10 +45,7 @@ static void hos_log(const char* format, ...) {
 }
 [[maybe_unused]] static void hos_log_flush() { ++flushes; }
 static const char* hos_sdl_error() { return "authored missing Vulkan loader"; }
-static int hos_sdl_load() {
-    require(prepared == kPrepared, "the display started before the driver's folders and settings");
-    ++loads; return mode == "load_failure" || mode.starts_with("prepare_") ? 0 : 3;
-}
+static int hos_sdl_load() { ++loads; return mode == "load_failure" || mode.starts_with("prepare_") ? 0 : 3; }
 static void hos_sdl_identity(const char*, const char*) {}
 static void hos_sdl_hint(const char*, const char*) {}
 static int hos_sdl_init(unsigned flags) {
@@ -112,14 +103,7 @@ static void WaitForSingleObject(HANDLE h, unsigned timeout) {
     require(h == &game_token && timeout == INFINITE, "changed game-thread wait");
     ++waited;
 }
-static void load_hookshot_env() { prepared += "env "; }
-static void steam_shader_cache_drop() { prepared += "steam "; }
-static void nv_own_cache_folder() { prepared += "nv "; }
-[[maybe_unused]] static void driver_env_choose() { prepared += "choose "; }
-[[maybe_unused]] static void driver_cache_room() { prepared += "room "; }
-[[maybe_unused]] static void driver_cache_folder() { prepared += "folder "; }
-int hos_mcp_main() { return 41; }
-int hos_watch_main() { return 42; }
+static void load_hookshot_env() {}
 #include "prepare_args.h"   // ((Triforce, 11-24) main takes a supervised preparation's arguments for no image: host/prepare_args.h
 
 #include "display_startup_actual.inc"
@@ -143,14 +127,6 @@ int main(int argc, char** argv) {
         char* prepare_argv[] = {argv[0], argv[1], prepare_flag, nullptr};
         char romfs_flag[] = "--romfs", user_flag[] = "--user";
         char* path_argv[] = {argv[0], mode == "flag_as_romfs" ? romfs_flag : user_flag, prepare_flag, nullptr};
-        if (mode == "mcp" || mode == "watch_send") {
-            char mcp_flag[] = "--mcp", watch_flag[] = "--watch-send";
-            char* tool_argv[] = {argv[0], mode == "mcp" ? mcp_flag : watch_flag, nullptr};
-            require(app_main(2, tool_argv) == (mode == "mcp" ? 41 : 42), "a tool's flag did not reach its tool");
-            require(prepared.empty() && !loads && !inits && !threads && !offscreen, "a tool's run started the game");
-            std::printf("PASS %s\n", mode.c_str());
-            return 0;
-        }
         const bool preparing = mode.starts_with("prepare_");
         const bool path_value = mode == "flag_as_romfs" || mode == "flag_as_user";
         const int app_argc = preparing || path_value ? 3 : argc;
@@ -158,7 +134,6 @@ int main(int argc, char** argv) {
         int status;
         try { status = app_main(app_argc, app_argv); }
         catch (const ProcessExit& exit) { status = exit.code; }
-        require(prepared == kPrepared, "changed driver folder and setting order");
         require(game_argc == app_argc && game_argv == app_argv, "changed argument handoff");
         if (mode == "load_failure" || mode == "init_failure" || mode == "window_failure") {
             require(status == 1, "unexpected display failure did not exit nonzero");

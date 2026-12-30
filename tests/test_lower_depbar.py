@@ -22,7 +22,7 @@ def main():
         exe = Path(tmp) / "lower_depbar_test"
         # (the lowering header is not warning-clean; nx2/lower_test.py builds it with -Wno-everything as well)
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-w",
-                        "-I" + str(ROOT / "gpu/vk/eden"), "-I" + str(ROOT / "gpu/vk/compat"), "-I" + str(ROOT / "tests"),
+                        "-I" + str(ROOT / "gpu/vk/eden"), "-I" + str(ROOT / "gpu/vk/compat"),
                         str(ROOT / "tests/lower_depbar_test.cpp"), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

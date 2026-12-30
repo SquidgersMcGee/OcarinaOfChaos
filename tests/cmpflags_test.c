@@ -10,8 +10,6 @@
 #include <stdlib.h>
 #include "cmpflags_lifted.h"
 
-void hos_fpcr_follow(void) {}   /* (the native lift's constructor calls it: host/hos_thread.c) */
-
 static uint64_t rs;
 static uint64_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return rs; }
 

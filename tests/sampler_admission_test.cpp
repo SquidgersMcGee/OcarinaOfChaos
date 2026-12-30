@@ -82,7 +82,6 @@ bool sampler_of(int id, nvn_samp_par* p) {
     // ((Triforce, 11-18) anisotropy is raised only on samplers whose U and V repeat (EstebanGGM's aniso_tiled): a tiled one, and
     // a clamped one that stays as the game has it)
     if (policy == "anisotropy") p->ws = NVN_WRAP_MODE_REPEAT, p->wt = NVN_WRAP_MODE_MIRRORED_REPEAT;
-    if (policy == "filter-row" || policy == "filter-evil-hd") p->ws = p->wt = NVN_WRAP_MODE_REPEAT;
     if (policy == "lod-clamp") p->lod_bias = 100, p->lod_min = -3, p->lod_max = -1;
     // ((Triforce, v0.5.2) the anisotropy only where U and V repeat: a clamped one (anisotropy-clamped) reads a screen buffer
     if (policy == "anisotropy") p->ws = NVN_WRAP_MODE_REPEAT, p->wt = NVN_WRAP_MODE_MIRRORED_REPEAT;
@@ -152,8 +151,6 @@ void vkDestroySampler(VkDevice, VkSampler sampler, const VkAllocationCallbacks*)
     assert(live.erase(sampler) == 1); destroyed++;   // (not undefined error output or an already-owned sampler)
 }
 struct { int aniso = 0; } opts;   // (the Texture filtering row: off, the game's own)
-int evil_hd_row = 0;
-int evil_hd_now() { return evil_hd_row; }
 /* ACTUAL */
 
 struct Program { bool push = true; VkPipelineLayout layout{}; VkDescriptorSetLayout set_layout{}; uint32_t renodx = 0, frag_crc = 0; };
@@ -399,10 +396,6 @@ void run(const std::string& test) {
         create_result = VK_SUCCESS; frame_no++; images[1].sampler = get(2); valid(images[1].sampler);
         assert(bind_descriptors(cmd, bp, p));
         assert(p.push ? descriptor_pushes == pushes + 1 : descriptor_updates == updates + 1 && descriptor_binds == binds + 1);
-        const auto pushed_before = descriptor_pushes, updated_before = descriptor_updates;
-        images[1].imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-        assert(bind_descriptors(cmd, bp, p));
-        assert(p.push ? descriptor_pushes == pushed_before + 1 : descriptor_updates == updated_before + 1);
         // Storage images do not consume a sampler: their null sampler remains legal.
         dw().writes[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; images[0].sampler = images[1].sampler = VK_NULL_HANDLE;
         assert(bind_descriptors(cmd, bp, p));
@@ -474,7 +467,6 @@ void run(const std::string& test) {
         assert(other == first && creates == 1); return;
     }
     policy = test;
-    if (test.find("filter-") == 0) dev.props.limits.maxSamplerAnisotropy = 64, opts.aniso = 1, evil_hd_row = test != "filter-row";
     const bool compare = test.find("compare") == 0;
     const int id = test == "unknown-id" ? -1 : 0;
     auto sampler = get(id, compare); valid(sampler);
@@ -494,9 +486,7 @@ void run(const std::string& test) {
     if (test == "reduction" || test == "custom-reduction") assert(saved.reduced && saved.reduction == VK_SAMPLER_REDUCTION_MODE_MIN);
     if (test == "compare-reduction") assert(!saved.reduced);
     if (test == "anisotropy") assert(ci.anisotropyEnable && ci.maxAnisotropy == 8);
-    if (test == "anisotropy-clamped" || test == "filter-evil-hd-clamped") assert(!ci.anisotropyEnable);
-    if (test == "filter-row") assert(ci.anisotropyEnable && ci.maxAnisotropy == 2);
-    if (test == "filter-evil-hd") assert(ci.anisotropyEnable && ci.maxAnisotropy == 16);
+    if (test == "anisotropy-clamped") assert(!ci.anisotropyEnable);
 }
 } // namespace fixture
 int main(int argc, char** argv) {

@@ -17,7 +17,6 @@ decides by the rule; host/rx_backend.c answers with host/oot_title_movie.c's men
     python -I -B tests/test_wide_sides.py [--cxx g++]
 """
 import argparse
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -75,26 +74,20 @@ def main():
     sides = framegen[start:framegen.index("\n}\n", start)]
     check("const bool centred_menu = host->wide_backdrop && host->wide_backdrop() != 0;" in sides,
           "wide_sides does not ask the host whether a menu with the centred backdrop runs")
-    check("const int centred = opts.wide_menus == 1 || opts.wide_menus == 2 ? opts.wide_menus : 0;" in sides,
-          "wide_sides gives sides to a row that is neither out of focus nor black")
-    check("wide_sides_rule::show(centred, margin, presents_now, world_drawn_at.load(std::memory_order_relaxed),\n"
+    check("wide_sides_rule::show(opts.wide_menus, margin, presents_now, world_drawn_at.load(std::memory_order_relaxed),\n"
           "                                           wheel_drawn_at.load(std::memory_order_relaxed), centred_menu);" in sides,
           "wide_sides does not decide by wide_sides_rule.h")
-    check(sides.count("presents_now - wheel_drawn_at") == 1 and
-          "const bool wheel_now = presents_now - wheel_drawn_at.load(std::memory_order_relaxed) <= wide_sides_rule::kGrace && !centred_menu;" in sides, "wide_sides still takes every blur of the last picture for the item wheel")
+    check("presents_now - wheel_drawn_at" not in sides, "wide_sides still takes every blur of the last picture for the item wheel")
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     check("if (cp->key == 0x02ff9920c2571cc2ULL) wheel_drawn_at.store(presents_now, std::memory_order_relaxed);" in draw,
           "vk_draw.cpp no longer notes the blur of the last picture")
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
-    host = re.sub(r"/\*.*?\*/\s*", "", api[:api.index("} MkwVkHost;")], flags=re.S)
-    check("(*screens)(MkwVkScreen *out, int cap);\n    int (*wide_backdrop)(void);\n    int (*audio_output_count)(void);\n" in host and
-          int(re.search(r"#define MKWVK_API_VERSION (\d+)", api).group(1)) >= 18,
-          "vk_api.h: MkwVkHost does not have wide_backdrop after screens, from version 18 on")
+    check("    int (*wide_backdrop)(void);\n} MkwVkHost;" in api and "#define MKWVK_API_VERSION 18" in api,
+          "vk_api.h: MkwVkHost does not end with wide_backdrop at version 18")
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     check("return oot_menu_backdrop_runs() || rx_option(HOS_OPT_MODS_MUSIC, 0) == 2;" in backend and
-          "hos_bench_state, hos_prompts_pad_face, host_screens, host_wide_backdrop,\n"
-          "    hos_audio_output_count," in backend,
-          "rx_backend.c does not answer wide_backdrop with the menu screens that run, at its place in the table")
+          "hos_bench_state, hos_prompts_pad_face, host_screens, host_wide_backdrop,\n};" in backend,
+          "rx_backend.c does not answer wide_backdrop with the menu screens that run, at the table's end")
     with tempfile.TemporaryDirectory(prefix="wide-sides-") as tmp:
         source, exe = Path(tmp) / "fixture.cpp", Path(tmp) / "fixture.exe"
         source.write_text(FIXTURE, encoding="utf-8")

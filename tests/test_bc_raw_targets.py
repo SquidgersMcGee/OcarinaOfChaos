@@ -78,8 +78,7 @@ class BcRawTargetTests(unittest.TestCase):
         way = block(self.tex, "int bc3d_way() {")
         self.assertIn("dev.props.vendorID == 0x10de && dev.props.deviceID < 0x1e00", way)
         self.assertIn('getenv("RX_VK_BC3D_TARGET")', way)
-        self.assertIn("const bool amd_older = dev.amd_older_compiler;", way)
-        self.assertIn("std::clamp(atoi(e), 0, 2) : old_nvidia || amd_older ? 2 : 1;", way)
+        self.assertIn("old_nvidia ? 2 : 1", way)
 
     def test_3d_bc_slices_are_drawn_through_block_attachments_where_raw_views_cannot_be(self):
         attach = block(self.tex, "TextureAttachment texture_attachment(")
@@ -97,7 +96,7 @@ class BcRawTargetTests(unittest.TestCase):
         # (the pass: loaded behind a full barrier before it begins, stored back behind one after it ends)
         targets = block(self.draw, "Targets targets(NvnState& s)")
         self.assertIn("const TextureAttachment ta = texture_attachment(tex, t, v);", targets)
-        begin = block(self.draw, "void begin_pass(VkCommandBuffer cmd, const Targets& at, ")
+        begin = block(self.draw, "void begin_pass(VkCommandBuffer cmd, const Targets& at) {")
         load = begin.index("copy_block_attachment(cmd, *at.color[i], at.block_image[i], at.color_level[i], at.color_layer[i], true);")
         self.assertLess(begin.index('full_barrier(cmd, "barrier (before BC slice loads)");'), load)
         self.assertLess(load, begin.index('full_barrier(cmd, "barrier (after BC slice loads)");'))

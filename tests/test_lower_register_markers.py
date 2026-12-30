@@ -21,7 +21,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lower-register-markers-") as tmp:
         exe = Path(tmp) / ("lower_register_markers.exe" if os.name == "nt" else "lower_register_markers")
         subprocess.run([args.cxx, "-std=c++20", "-O1", "-w",
-                        "-I" + str(ROOT / "gpu/vk/eden"), "-I" + str(ROOT / "gpu/vk/compat"), "-I" + str(ROOT / "tests"),
+                        "-I" + str(ROOT / "gpu/vk/eden"), "-I" + str(ROOT / "gpu/vk/compat"),
                         str(ROOT / "tests/lower_register_markers_test.cpp"), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

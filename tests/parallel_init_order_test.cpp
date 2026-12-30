@@ -43,8 +43,6 @@ struct VkCommandBuffer_T {
 std::vector<VkCommandBuffer_T*> all_cbs, queue;
 std::vector<std::unique_ptr<VkCommandBuffer_T>> owned_cbs;
 std::set<int> published_slots;   // draw-stream CPU writes published before a worker slot reaches the GPU
-std::atomic<int> depth_home[8];   // (by slot: how often draw_end_recording took its depth images home; the workers' own)
-uint64_t early_last = 0;          // (the last segment memory_segment_early_submitted was told of: in queue order)
 std::atomic<int> failures{0};
 #define CHECK(v) do { if (!(v)) { std::printf("FAIL:%d %s\n", __LINE__, #v); std::fflush(stdout); std::_Exit(1); } } while (0)
 
@@ -117,7 +115,7 @@ VkResult vkQueueSubmit2(VkQueue, uint32_t n, const VkSubmitInfo2* si, VkFence) {
             VkCommandBuffer cb = si[s].pCommandBufferInfos[i].commandBuffer;
             CHECK(cb && cb->ended && !cb->submitted);
             if (cb->name.rfind("cmd_", 0) == 0)
-                CHECK(published_slots.count(std::stoi(cb->name.substr(4))) == 1 && depth_home[std::stoi(cb->name.substr(4))] == 1);
+                CHECK(published_slots.count(std::stoi(cb->name.substr(4))) == 1);
             cb->submitted = true;
             queue.push_back(cb);
             if (cb->name == "cmd_0") latch['z'].post();
@@ -205,8 +203,6 @@ struct {
 #include "init_hooks.inc"
 
 // ---- create()'s initialization of a new image ----
-bool depth_layouts_on() { return true; }
-VkImageLayout depth_home_layout() { return VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; }
 struct Texture {
     VkImage image;
 };
@@ -391,20 +387,6 @@ void gpu_time_begin(Recording& r) { record(r.cmd, 'G'), record(r.upload, 'G'); }
 void gpu_time_end(Recording& r, bool) { record(r.cmd, 'G'), record(r.upload, 'G'); }
 #include "init_parstats.inc"
 void draw_flush_recording(int slot) { CHECK(slot >= 0 && slot < 8); published_slots.insert(slot); }
-// ((Triforce, 12-05) a segment's depth images go home at the end of its commands, while they can still be recorded)
-void draw_end_recording(VkCommandBuffer cb) {
-    CHECK(cb && cb->begun && !cb->ended && cb->name.rfind("cmd_", 0) == 0);
-    const int slot = std::stoi(cb->name.substr(4));
-    CHECK(slot >= 0 && slot < 8 && ++depth_home[slot] == 1);
-}
-const void* reflex_submit_id(const void* next) { return next; }   // (NVIDIA Reflex off)
-struct Recording;
-void occ_copy_slot(Recording&) {}   // (RX_VK_OCC_QUERY off)
-void memory_segment_early_wb(VkCommandBuffer cb, uint64_t, bool allowed) { CHECK(cb && cb->begun && !cb->ended && !allowed); }
-void memory_segment_early_submitted(uint64_t seg, uint64_t seq) {
-    CHECK(seg > early_last && !seq);
-    early_last = seg;
-}
 void queue_flush_locked() {}
 void checkpoints_report() {}
 [[noreturn]] void device_lost() { std::_Exit(3); }   // (vk_replay.cpp: the report, then the process ends)
@@ -476,7 +458,7 @@ Recording& begin_segment_recording(uint64_t value);
 Recording& begin_segment_slot(uint64_t value) { return begin_segment_recording(value); }   // (never called with it off)
 Recording& begin_segment_recording(uint64_t value) {
     const int k = recording_count++;
-    published_slots.erase(k), depth_home[k] = 0;
+    published_slots.erase(k);
     Recording& r = recordings[k];
     r.cmd = make_cb("cmd", k), r.upload = make_cb("upload", k);
     [k](auto& x) {   // (the fixed code's own command buffer for its new images)
@@ -516,7 +498,6 @@ void tail_rest(VkCommandBuffer&, uint64_t, const uint8_t*) {}
 void submit_segments(std::vector<Segment> seg, std::vector<int> order) {
     run_order = order;
     cur_segs = &seg;
-    early_last = 0;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     const uint8_t* const stop = kStop;
     const bool up = false;   // ((Triforce) replay_handle's: no gameplay upscale's dispatch found by the dry pass (par_up))

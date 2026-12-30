@@ -218,12 +218,11 @@ MUTATIONS = [
 
 
 def cut(replay):
-    short = block(replay, "[[gnu::noinline, gnu::cold]] void payload_short(")
     payload = replay[replay.index("template <class T>\nT payload(const uint8_t* a, uint32_t bytes) {"):]
     payload = payload[:payload.index("\n}\n") + 3]
     atomics = replay[replay.index("std::atomic<int64_t> gate_n{0}"):]
     atomics = atomics[:atomics.index("\n/// The submitting thread, before the order lock")]
-    parts = [short, payload, block(replay, "bool event_wait_met(uint32_t have, uint32_t mode, uint32_t want) {"),
+    parts = [payload, block(replay, "bool event_wait_met(uint32_t have, uint32_t mode, uint32_t want) {"),
              block(replay, "nvn_p_wait_event wait_at(const uint8_t* p) {"), block(replay, "int gate_kind(uint32_t op) {"), atomics,
              block(replay, "void gate_wait_signal(const uint64_t* handles, int n) {")]
     return "\n".join(parts)
@@ -233,7 +232,7 @@ def check_source(replay, dev):
     sub = block(replay, "void submit_q(const uint64_t* handles, int n, uint64_t queue) {")
     sync = sub[:sub.index("std::lock_guard lk(submit_order_mu);")]
     at = sync.find("gate_wait_signal(handles, n);")
-    if at < 0 or at > sync.index("std::lock_guard order(sync_order_mu);") or at > sync.index("memory_capture_submit(!tl_submit_held || held_behind);"):
+    if at < 0 or at > sync.index("std::lock_guard order(sync_order_mu);") or at > sync.index("memory_capture_submit(true);"):
         raise SystemExit("vk_replay.cpp submit_q: the gate is not called before the order lock and the capture on the submitting thread")
     if "gate_wait_signal(" in sub[len(sync):]:
         raise SystemExit("vk_replay.cpp submit_q: the gate is called with the replay on its own thread")

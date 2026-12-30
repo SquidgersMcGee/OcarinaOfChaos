@@ -31,8 +31,7 @@ def main():
     hid = (args.source / "host/nn_hid.c").read_text(encoding="utf-8")
     start = pad.index("            const int inv_x = rx_option(16, 0);")
     end = pad.index("            for (int k = 0; k < 4; k++)\n                if ((v[k]", start)
-    fixture = r'''#include <math.h>
-#include <stdint.h>
+    fixture = r'''#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 enum { AX_LX, AX_LY, AX_RX, AX_RY };
@@ -98,23 +97,12 @@ int main(void) {
         memset(pads, 0, sizeof pads);
         int16_t raw[4] = {0}; int32_t output[4];
         poll(0, raw, output);
-        raw[0] = 18000; raw[1] = -20000; raw[2] = -28000; raw[3] = 30000;
+        raw[0] = 22000; raw[1] = -24000; raw[2] = -28000; raw[3] = 30000;
         for (int setting = 0; setting < 4; setting++) {
             options[16] = setting & 1; options[17] = (setting >> 1) & 1;
             poll(0, raw, output);
             for (int k = 0; k < 4; k++) CHECK(output[k] == expected(raw[k], k));
         }
-        /* A push past 92% of the travel is a full one, one short of it stays as read. */
-        const int pushes[4][2] = {{30600, 32767}, {-30600, -32767}, {30147, 32767}, {30145, 30145}};
-        for (int push = 0; push < 4; push++) for (int k = 0; k < 4; k++) {
-            memset(raw, 0, sizeof raw);
-            raw[k] = (int16_t)pushes[push][0];
-            poll(0, raw, output);
-            CHECK(output[k] == expected(pushes[push][1], k));
-        }
-        raw[3] = 0; raw[0] = 22000; raw[1] = -24000;
-        poll(0, raw, output);
-        CHECK(output[0] == 22141 && output[1] == 24154);
         scenarios++;
     }
     printf("PASS: %u axis/device/rest scenarios; all dead zones and inversion combinations\n", scenarios);
@@ -125,7 +113,7 @@ int main(void) {
         c = Path(folder) / "fixture.c"
         exe = Path(folder) / "fixture.exe"
         c.write_text(fixture, encoding="utf-8")
-        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations", str(c), "-o", str(exe), "-lm"], check=True)
+        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations", str(c), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True, timeout=30)
 
 

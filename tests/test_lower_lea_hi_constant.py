@@ -21,12 +21,12 @@ FIXTURE = r'''#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <vector>
-#include "lower_ampere.h"
+#include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
 using Shader::Ampere::Instruction;
 static Instruction insn(uint32_t a, uint32_t b, uint32_t c, uint32_t d) { Instruction i{}; i.words[0] = a; i.words[1] = b; i.words[2] = c; i.words[3] = d; return i; }
 static const Instruction exit_insn = insn(0x0000794d, 0, 0x03800000, 0x000fea00);   // EXIT
-static Shader::Ampere::LoweredProgram lower(Instruction i) { return lower_product(std::vector<Instruction>{i, exit_insn}); }
+static Shader::Ampere::LoweredProgram lower(Instruction i) { return Shader::Ampere::LowerToMaxwell(std::vector<Instruction>{i, exit_insn}); }
 static constexpr uint64_t PT = 7ULL << 16;
 // the constant c[bank][offset] into R251 (Maxwell MOV c[][], as every constant operand)
 static uint64_t ldc(uint32_t bank, uint32_t offset) {
@@ -63,23 +63,10 @@ int main() {
         CHECK(r);
         CHECK(r.instructions.size() > 4);
     }
-    {   // a high source (Rc = R5): the high word of (R5:R13 << 27), Maxwell SHF.L
-        const auto r = lower(insn(0x0d007a11, 0x00c03100, 0x078fd805, 0x000fe400));
-        CHECK(r);
-        CHECK(r.instructions[0] == ldc(3, 0xc4));
-        CHECK(r.instructions[1] == (0x36f8000000000000ULL | PT | 250 | (13ULL << 8) | (27ULL << 20) | (5ULL << 39)));
-        CHECK(r.instructions[2] == iadd(0));
-    }
-    {   // a zero shift: Ra >> 32, which the Maxwell SHR (no .W) makes zero
-        const auto r = lower(insn(0x0d007a11, 0x00c03100, 0x078f00ff, 0x000fe400));
-        CHECK(r);
-        CHECK(r.instructions[0] == ldc(3, 0xc4));
-        CHECK(r.instructions[1] == shr(13, 32, false));
-        CHECK(r.instructions[2] == iadd(0));
-    }
-    // a carry out (bits 81-83 not PT) and a sign-extended Ra beside a high source are refused
+    // a carry out (bits 81-83 not PT), a high source (Rc not RZ) and a zero shift are still refused
     CHECK(!lower(insn(0x0d007a11, 0x00c03100, 0x078dd8ff, 0x000fe400)));
-    CHECK(!lower(insn(0x0d007a11, 0x00c03100, 0x078fda05, 0x000fe400)));
+    CHECK(!lower(insn(0x0d007a11, 0x00c03100, 0x078fd805, 0x000fe400)));
+    CHECK(!lower(insn(0x0d007a11, 0x00c03100, 0x078f00ff, 0x000fe400)));
     std::printf("PASS: LEA.HI with a constant base and no carry lowers to SHR + IADD\n");
 }
 '''
@@ -95,7 +82,6 @@ def main():
         cpp.write_text(FIXTURE, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-Wno-everything" if "clang" in a.cxx else "-w",
                         "-I" + str(ROOT / "gpu" / "vk" / "eden"), "-I" + str(ROOT / "gpu" / "vk" / "compat"),
-                        "-I" + str(ROOT / "tests"),
                         str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

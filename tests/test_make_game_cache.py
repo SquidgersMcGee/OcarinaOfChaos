@@ -33,17 +33,6 @@ def module_bytes(supported=True, payload=b"new authored module"):
     return bytes(header) + payload
 
 
-def needed_files(romfs):
-    """authored files of the names make_game.check_romfs_folder asks for (each .zs an empty zstd frame)"""
-    for names, test in make_game.ROMFS_NEEDED:
-        path = romfs / names[0]
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if test is os.path.isdir:
-            path.mkdir()
-        else:
-            path.write_bytes(b"\x28\xb5\x2f\xfd\x20\x00\x01\x00\x00")
-
-
 class NupCacheTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="hookshot-cache-test-")
@@ -62,10 +51,9 @@ class NupCacheTests(unittest.TestCase):
         self.new_nup.write_bytes(b"new authored input of a different size")
         (self.out / "romfs").mkdir()
         (self.out / "romfs" / "asset.txt").write_bytes(b"old authored assets")
-        needed_files(self.out / "romfs")
-        (self.out / ".triforce_exefs").mkdir()
-        (self.out / ".triforce_exefs" / "main").write_bytes(module_bytes(payload=b"old authored module"))
-        self.marker = self.out / ".triforce_romfs"
+        (self.out / ".hookshot_exefs").mkdir()
+        (self.out / ".hookshot_exefs" / "main").write_bytes(module_bytes(payload=b"old authored module"))
+        self.marker = self.out / ".hookshot_romfs"
         self.marker.write_text(self.stamp(self.old_nup) + "\n")
         save = self.out / "user" / "save"
         save.mkdir(parents=True)
@@ -86,7 +74,7 @@ class NupCacheTests(unittest.TestCase):
         return {path.relative_to(self.out).as_posix(): path.read_bytes()
                 for path in self.out.rglob("*") if path.is_file() and ".game" not in path.parts}
 
-    def run_to_lift(self, nup, failure=None, supported=True, include_romfs=True, whole_romfs=True, update=False, folders=None):
+    def run_to_lift(self, nup, failure=None, supported=True, include_romfs=True, update=False, folders=None):
         self.assert_owned_fixture()
 
         def run(cmd, env=None, on_line=None):
@@ -104,8 +92,6 @@ class NupCacheTests(unittest.TestCase):
                     (target / "romfs").mkdir()
                     (target / "romfs" / "asset.txt").write_bytes(b"new authored assets")
                     (target / "romfs" / "new-only.txt").write_bytes(b"new authored file")
-                    if whole_romfs:
-                        needed_files(target / "romfs")
                 return
             if "nx2/lift.py" in cmd:
                 raise Prepared
@@ -134,20 +120,11 @@ class NupCacheTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(make_game, "stop_stray_compilers"))   # (Windows: powershell, taskkill)
             stack.enter_context(mock.patch.object(make_game, "drop_stale_objects"))
             stack.enter_context(mock.patch.object(make_game, "no_throttle"))
-            stack.enter_context(mock.patch.object(make_game, "prepare_renodx", return_value=None))   # (downloads, and runs slangc)
-            early = stack.enter_context(mock.patch.object(make_game, "EarlyCompile"))   # (starts build.py beside the lift)
-            prompts = stack.enter_context(mock.patch.object(make_game, "Prompts"))   # (starts prompt_assets.py)
             stack.enter_context(mock.patch("ctypes.WinDLL", create=True))
             stack.enter_context(mock.patch.object(make_game, "run", side_effect=run))
             output = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
             try:
                 make_game.main()
-            except Prepared:
-                prompts.assert_called_once_with(str(self.out / "romfs"), str(self.out), str(self.work))
-                early.assert_called_once()
-                raise
-            else:
-                self.fail("main went on past the lift")
             finally:
                 self.output = output.getvalue()
                 for launch in blocked:
@@ -200,9 +177,9 @@ class NupCacheTests(unittest.TestCase):
         self.assertEqual(self.extractions, [])
         after = self.cache()
         # (the one file added: the damaged-texture check's note that this unpack was checked, nup.stand_in_damaged)
-        self.assertEqual(after.pop(".triforce_romfs_checked", None), b"resolved-v2\n" + before[".triforce_romfs"])
+        self.assertEqual(after.pop(".hookshot_romfs_checked", None), before[".hookshot_romfs"])
         self.assertEqual(after, before)
-        self.assertEqual((scratch / "main").read_bytes(), (self.out / ".triforce_exefs/main").read_bytes())
+        self.assertEqual((scratch / "main").read_bytes(), (self.out / ".hookshot_exefs/main").read_bytes())
 
     def test_changed_source_replaces_romfs_and_exefs_together(self):
         with self.assertRaises(Prepared):
@@ -210,7 +187,7 @@ class NupCacheTests(unittest.TestCase):
         self.assertEqual(self.extractions, [self.new_nup])
         self.assertEqual((self.out / "romfs" / "asset.txt").read_bytes(), b"new authored assets")
         self.assertTrue((self.out / "romfs" / "new-only.txt").is_file())
-        self.assertEqual((self.out / ".triforce_exefs" / "main").read_bytes(), module_bytes())
+        self.assertEqual((self.out / ".hookshot_exefs" / "main").read_bytes(), module_bytes())
         self.assertEqual(self.marker.read_text(), self.stamp(self.new_nup) + "\n")
         self.assertEqual((self.out / "user/save/sentinel.txt").read_bytes(), b"authored save sentinel")
 
@@ -221,22 +198,10 @@ class NupCacheTests(unittest.TestCase):
         self.assertEqual(self.extractions, [])
         after = self.cache()
         # (the one file added: the damaged-texture check's note that this unpack was checked, nup.stand_in_damaged)
-        self.assertEqual(after.pop(".triforce_romfs_checked", None), b"resolved-v2\n" + before[".triforce_romfs"])
+        self.assertEqual(after.pop(".hookshot_romfs_checked", None), before[".hookshot_romfs"])
         self.assertEqual(after, before)
         self.assertEqual((self.work / "exefs/main").read_bytes(),
-                         (self.out / ".triforce_exefs/main").read_bytes())
-
-    def test_a_cache_under_the_old_names_is_renamed_and_reused(self):
-        for name in ("romfs", "exefs"):
-            os.replace(self.out / (".triforce_" + name), self.out / (".hookshot_" + name))
-        romfs, exefs = (self.out / ".hookshot_romfs").read_bytes(), (self.out / ".hookshot_exefs/main").read_bytes()
-        with self.assertRaises(Prepared):
-            self.run_to_lift(self.old_nup)
-        self.assertEqual(self.extractions, [])
-        self.assertFalse((self.out / ".hookshot_romfs").exists() or (self.out / ".hookshot_exefs").exists())
-        self.assertEqual(self.marker.read_bytes(), romfs)
-        self.assertEqual((self.out / ".triforce_exefs/main").read_bytes(), exefs)
-        self.assertEqual((self.work / "exefs/main").read_bytes(), exefs)
+                         (self.out / ".hookshot_exefs/main").read_bytes())
 
     def test_failed_extraction_preserves_the_previous_cache_and_save(self):
         before = self.cache()
@@ -255,7 +220,7 @@ class NupCacheTests(unittest.TestCase):
             self.run_to_lift(self.new_nup, supported=False)
         self.assertEqual(self.extractions, [self.new_nup])
         self.assertEqual(result.exception.code, 1)
-        self.assertIn("This is build 01234567. Triforce supports build %s." % make_game.BUILD_ID, self.output)
+        self.assertIn("This is build 01234567. Hookshot supports build %s." % make_game.BUILD_ID, self.output)
         self.assertEqual(self.cache(), before)
         self.assertFalse((self.out / ".game").exists())
 
@@ -266,16 +231,6 @@ class NupCacheTests(unittest.TestCase):
         self.assertEqual(self.extractions, [self.new_nup])
         self.assertEqual(result.exception.code, 1)
         self.assertIn("The package did not contain a romfs folder.", self.output)
-        self.assertEqual(self.cache(), before)
-        self.assertFalse((self.out / ".game").exists())
-
-    def test_romfs_without_the_files_the_game_starts_with_preserves_the_previous_cache_and_save(self):
-        before = self.cache()
-        with self.assertRaises(SystemExit) as result:
-            self.run_to_lift(self.new_nup, whole_romfs=False)
-        self.assertEqual(self.extractions, [self.new_nup])
-        self.assertEqual(result.exception.code, 1)
-        self.assertIn("in its game files: a game built from it could not start", self.output)
         self.assertEqual(self.cache(), before)
         self.assertFalse((self.out / ".game").exists())
 

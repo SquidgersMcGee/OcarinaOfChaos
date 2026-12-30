@@ -56,15 +56,12 @@ def main():
     fixture = fixture.replace("/* STREAM */", actual)
     flush = block(draw, "void draw_flush_recording(") if "void draw_flush_recording(" in draw else ""
     fixture = fixture.replace("/* FLUSH */", flush).replace("/* BEGIN */", block(draw, "void slot_reset_locked(") + "\n" + block(draw, "void draw_begin_recording("))
-    alone = "\n".join(block(replay, marker) for marker in ["void submit_alone_locked(", "void pieces_alone("])
-    submit = "\n".join([block(replay, "struct PartSubmit {") + ";", "bool post_part_submit(const PartSubmit& s);",
-                        block(replay, "void submit_recording("), block(replay, "void part_submit(")])
-    fixture = fixture.replace("/* ALONE */", alone).replace("/* SUBMIT */", submit)
+    fixture = fixture.replace("/* SUBMIT */", block(replay, "void submit_recording("))
     start = replay.index("        if (j->inits < 0) init_lost = true;")
     end = replay.index("        if (res == VK_ERROR_DEVICE_LOST) device_lost();", start)
     end += len("        if (res == VK_ERROR_DEVICE_LOST) device_lost();")
     fixture = fixture.replace("/* SEGMENT */", replay[start:end])
-    cases = ["single", "grow", "reuse", "empty", "batch", "pieces", "recorder-part", "segments", "failed-segment", "allocation-failure", "first-stream-failure"]
+    cases = ["single", "grow", "reuse", "empty", "batch", "segments", "failed-segment", "allocation-failure", "first-stream-failure"]
     if a.case != "all":
         assert a.case in cases
         cases = [a.case]

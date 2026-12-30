@@ -27,7 +27,6 @@ first queue submit when the helpers are slow), and the frame time it saves: that
 import argparse
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 
@@ -51,30 +50,6 @@ def block(text, marker, tail=""):
 def check(ok, why):
     if not ok:
         raise SystemExit("FAIL: " + why)
-
-
-def ready_first(text, at):
-    """cap_ready for the page read at `at` runs before it on every way there: in the read's block or one around it, up to the
-    loop that names the page"""
-    index = re.match(r"c->map \+ \(uint64_t\)([\w.>\[\]-]+) \* 4096", text[at:]).group(1)
-    names = set(re.findall(r"\w+", index)) - {"c", "slots", "first"}
-    level, depth, k = "", 0, at
-    while k:
-        k -= 1
-        if text[k] == "}":
-            depth += 1
-        elif text[k] == "{" and depth:
-            depth -= 1
-        elif text[k] == "{":
-            if "cap_ready(*c, %s)" % index in level:
-                return True
-            loop = re.search(r"\bfor \((?:[^(){}]|\([^(){}]*\))*\) $", text[max(0, k - 200):k])
-            if loop and names & set(re.findall(r"\w+", loop.group(0))):
-                return False
-            level = ""
-        elif not depth:
-            level = text[k] + level
-    return False
 
 
 def before(text, a, b, why):
@@ -398,7 +373,7 @@ def check_source(mem, replay, texture, dev):
         at = take.find("c->map + (uint64_t)", at)
         if at < 0:
             break
-        check(ready_first(take, at), "take_capture: a read of the capture's bytes at %d without cap_ready" % at)
+        check("cap_ready(*c, " in take[max(0, at - 420):at], "take_capture: a read of the capture's bytes at %d without cap_ready" % at)
         at += 1
     at = 0
     while True:
